@@ -1,5 +1,6 @@
 """Local-only quant data and results boundary."""
 
+from storage.repositories.market_breadth import market_breadth_inputs
 from storage.repositories.backtest import (
     quotes,
     benchmarks,
@@ -12,6 +13,7 @@ from storage.repositories.backtest import (
 )
 
 __all__ = [
+    "market_breadth_inputs",
     "quotes",
     "benchmarks",
     "list_runs",

@@ -49,16 +49,20 @@ def save_daily(frame):
 
 
 def quotes(codes, start, end, timeframe):
+    interval = {"30F": 30, "60F": 60}.get(timeframe)
+    if interval is None and timeframe != "1D":
+        raise ValueError(f"Unsupported quote timeframe: {timeframe}")
     with PgClient(read_only=True) as pg:
-        if timeframe == "60F":
+        if interval is not None:
             return pg.fetch_df_stream(
                 """SELECT b.ts_code,b.bar_end,b.open,b.high,b.low,b.close,b.volume,b.amount,
                 f.adj_factor,l.up_limit,l.down_limit
                 FROM stock.intraday_bar b LEFT JOIN stock.adj_factor f ON f.ts_code=b.ts_code AND f.trade_date=b.bar_end::date
                 LEFT JOIN stock.daily_price_limit l ON l.ts_code=b.ts_code AND l.trade_date=b.bar_end::date
-                WHERE b.ts_code=ANY(%s) AND b.interval_minutes=60 AND b.source='akshare-sina' AND b.adjustment='none'
-                AND b.bar_end::date BETWEEN %s AND %s ORDER BY b.ts_code,b.bar_end""",
-                (codes, start, end),
+                WHERE b.ts_code=ANY(%s) AND b.interval_minutes=%s AND b.source='akshare-sina' AND b.adjustment='none'
+                AND b.bar_end >= %s::date AND b.bar_end < %s::date + interval '1 day'
+                ORDER BY b.ts_code,b.bar_end""",
+                (codes, interval, start, end),
             )
         return pg.fetch_df_stream(
             """SELECT d.ts_code,d.trade_date::timestamp+interval '15 hours' AS bar_end,
