@@ -52,6 +52,14 @@ def batch(members, start, cutoff, daily_cutoff, config):
     return results
 
 
+def confirmation_rows(results):
+    rows = []
+    for row in results:
+        if event := row.get("base_confirmation"):
+            rows.append({"ts_code": row["ts_code"], "name": row["name"], **event})
+    return sorted(rows, key=lambda r: (r["state"] == "failed", r["confirmed_at"], r["ts_code"]))
+
+
 def make_chart(row, snapshot, cutoff, daily_cutoff, folder):
     code, config = row["ts_code"], snapshot["metadata"]["config"]
     raw = scan_inputs([code], snapshot["metadata"]["start"], cutoff)
@@ -119,6 +127,9 @@ def run(day, clock="11:30", wait=False, render_static=False):
                 task_progress(completed=len(results), total=len(members))
                 if len(results) % 250 == 0 or len(results) == len(members):
                     logger.info("盘中扫描进度 %s/%s", len(results), len(members))
+        confirmations = confirmation_rows(results)
+        for row in results:
+            row.pop("base_confirmation", None)
         candidates = rank_candidates([r for r in results if r["status"] == "candidate"])
         mark_watch_entries(candidates, _previous_rounds(day, clock, snapshot["metadata"]["config"]), cutoff)
         report = {"run_id": folder.name, "as_of": cutoff, "daily_as_of": daily_cutoff,
@@ -129,6 +140,7 @@ def run(day, clock="11:30", wait=False, render_static=False):
             "score_scope": "盘中观察最高80分；未计完整日K确认20分，不等同盘后100分评分",
             "universe": audit["total"], "collected": audit["complete"], "collection_failed": len(bad),
             "statuses": dict(Counter(r["status"] for r in results)), "data": candidates,
+            "base_confirmations": confirmations, "base_confirmation_version": 1,
             "slots": [slot for slot in SLOTS if slot <= clock],
             "note": f"仅使用今天截至{clock}已收盘60F；日K背景截至上一完整日。eligible均为false，等待盘后复核。"}
         report["scan_status"] = {**dict.fromkeys(bad, "data_missing"),

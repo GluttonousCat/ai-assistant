@@ -66,6 +66,34 @@ def test_chart_rejects_an_unavailable_archive_instead_of_using_latest(monkeypatc
         intraday.chart("600000.SH", "2026-11-17_1130")
 
 
+def test_chart_can_mark_a_confirmation_for_a_stock_outside_the_ranked_watch(monkeypatch):
+    minute, _ = inputs()
+    report = {"run_id": "2026-11-17_1130", "as_of": "2026-11-17 11:30", "daily_as_of": "2026-11-16 15:00",
+              "data": [], "base_confirmations": [{"ts_code": "600000.SH", "confirmed_at": "2026-11-17T10:30:00"}]}
+    monkeypatch.setattr(intraday, "intraday_report", lambda run: report)
+    monkeypatch.setattr(intraday, "scan_inputs", lambda *args: minute)
+    bars = intraday.chart("600000.SH", report["run_id"])["data"]
+    assert [row["bar_end"] for row in bars if row["tracking_signal"]] == ["2026-11-17T10:30:00.000"]
+    assert not any(row["eligible"] for row in bars)
+    with pytest.raises(LookupError):
+        intraday.chart("600001.SH", report["run_id"])
+
+
+def test_earlier_breakout_is_checked_even_if_latest_m8_falls(monkeypatch):
+    minute, daily = inputs()
+    # The opening bar clears eight highs, then the 11:30 close falls below close[t-8].
+    previous = pd.concat([minute.iloc[[0]]] * 8, ignore_index=True)
+    previous["bar_end"] = pd.date_range(end="2026-11-16 15:00", periods=8, freq="h")
+    previous["adj_factor"] = 2.
+    previous[["open", "high", "low", "close"]] = [10., 10.3, 9.9, 10.]
+    minute = pd.concat([previous, minute.iloc[1:]], ignore_index=True)
+    minute.loc[9, ["open", "high", "low", "close"]] = [10.4, 10.5, 9.8, 9.9]
+    monkeypatch.setattr(intraday, "minute_context", lambda f, cfg: f.assign(reversal_fresh=False))
+    monkeypatch.setattr(intraday, "confirmation_today", lambda f, cfg: {"state": "failed"})
+    r = intraday.observe(minute, daily, "2026-11-17 11:30", "2026-11-16 15:00", {"fresh_reversal": True})
+    assert r["status"] == "filtered" and r["base_confirmation"] == {"state": "failed"}
+
+
 @pytest.mark.parametrize("timeframe", ["1D", "60F"])
 def test_interactive_chart_is_frozen_at_requested_slot_and_uses_true_factor_anchor(monkeypatch, timeframe):
     minute, daily = inputs()

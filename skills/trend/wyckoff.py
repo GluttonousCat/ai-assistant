@@ -36,6 +36,24 @@ class WyckoffConfig:
             raise ValueError("缩量、支撑缓冲、风险或评分范围无效")
 
 
+def same_slot_effort(frame):
+    slot = frame.bar_end.dt.strftime("%H:%M")
+    baseline = frame.groupby(slot).volume.transform(
+        lambda x: x.shift().rolling(20, min_periods=5).mean()
+    )
+    return frame.volume / baseline.replace(0, np.nan)
+
+
+def sign_of_strength(open_price, close, spread, location, atr, effort, ceiling):
+    return (
+        close > ceiling + 0.1 * atr
+        and close > open_price
+        and spread >= 0.8 * atr
+        and effort >= 1.2
+        and location >= 0.65
+    )
+
+
 def features(minute):
     f = minute.copy().sort_values("bar_end").reset_index(drop=True)
     f["bar_end"] = pd.to_datetime(f.bar_end)
@@ -61,11 +79,7 @@ def features(minute):
         [f.high - f.low, (f.high - previous).abs(), (f.low - previous).abs()], axis=1
     ).max(axis=1)
     f["atr"] = tr.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean().shift()
-    slot = f.bar_end.dt.strftime("%H:%M")
-    baseline = f.groupby(slot).volume.transform(
-        lambda x: x.shift().rolling(20, min_periods=5).mean()
-    )
-    f["effort"] = f.volume / baseline.replace(0, np.nan)
+    f["effort"] = same_slot_effort(f)
     f["spread"] = f.high - f.low
     f["close_location"] = (f.close - f.low) / f.spread.replace(0, np.nan)
     f["floor20"] = f.low.shift().rolling(20).min()
@@ -165,13 +179,7 @@ def events(frame, cfg=WyckoffConfig()):
                         spring["test"] = dict(
                             i=i, low=l, high=h, ratio=v / spring["effort"]
                         )
-            sos = (
-                c > high8 + 0.1 * atr
-                and c > o
-                and spread >= 0.8 * atr
-                and v >= 1.2
-                and loc >= 0.65
-            )
+            sos = sign_of_strength(o, c, spread, loc, atr, v, high8)
             if leg and (c < leg["floor"] - 0.25 * atr or i - leg["i"] > 40):
                 leg = None
             if sos and leg is None:

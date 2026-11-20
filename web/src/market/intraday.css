@@ -21,3 +21,23 @@
 .intraday-follow-list { list-style:none; margin:8px 0; padding:0; }
 .intraday-follow-list li { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 16px; padding:8px 0; border-top:1px solid #353024; color:#d5c4a8; font-size:12px; }
 .intraday-follow-list small { color:#a69b8a; font-size:11px; }
+.intraday-confirmations h3 small { margin-left:5px; color:#b1a493; font-size:12px; font-weight:400; }
+.intraday-confirmations ul { list-style:none; padding:0; margin:8px 0 0; }
+.intraday-confirmations li { border-top:1px solid #353024; }
+.intraday-confirmation-row {
+  display:flex; align-items:center; gap:6px 18px; flex-wrap:wrap; width:100%; padding:10px 0;
+  border:0; background:transparent; color:#cbbda9; text-align:left; font:inherit; font-size:12px; cursor:pointer;
+}
+.intraday-confirmation-row:hover, .intraday-confirmation-row:focus-visible { background:#211d16; }
+.intraday-confirmation-row b { color:#e5d9c5; font-size:14px; }
+.intraday-confirmation-row small { color:#a69b8a; }
+.confirmation-chart-toggle { margin-left:auto; color:#dfb671; white-space:nowrap; }
+.confirmation-over-limit { color:#e8a08e; }
+.intraday-confirmation-detail { min-width:0; padding:2px 0 12px; }
+.intraday-confirmation-detail .trend-chart { height:330px; }
+@media (max-width:650px) {
+  .intraday-confirmation-row { display:grid; grid-template-columns:minmax(0,1fr) auto; }
+  .intraday-confirmation-row .stock-name-line { grid-column:1/-1; }
+  .intraday-confirmation-row .confirmation-chart-toggle { margin-left:0; }
+  .intraday-confirmation-detail .trend-chart { height:270px; }
+}

@@ -4,6 +4,7 @@ import { startPolling } from '../lib/polling'
 import OpportunityBadge from './OpportunityBadge'
 import IndustryLabel from './IndustryLabel'
 import IntradayFollowUp from './IntradayFollowUp'
+import IntradayConfirmations from './IntradayConfirmations'
 import { compareStockScores, stockSearchText, meetsDisplayScore, MIN_DISPLAY_SCORE } from './stockList'
 import { opportunityFor } from './opportunities'
 import TrendChart from './TrendChart'
@@ -43,6 +44,7 @@ export default function IntradayWatch({ industries }) {
         if (!signal.aborted) {
           setReport((previous) => previous?.run_id === next.run_id && previous?.created_at === next.created_at
             && Boolean(previous?.follow_up) === Boolean(next.follow_up)
+            && Boolean(previous?.base_confirmations) === Boolean(next.base_confirmations)
             && JSON.stringify(previous?.schedule) === JSON.stringify(next.schedule) ? previous : next)
           setError('')
         }
@@ -81,6 +83,7 @@ export default function IntradayWatch({ industries }) {
     {busy && !report ? <div className="trend-placeholder">正在读取已发布盘中观察…</div> : !report?.as_of ? <div className="trend-placeholder">{report?.note || '等待离线采集与扫描完成。'}</div> : <>
       <div className="intraday-scope"><b>观察截止 {String(report.as_of).replace('T', ' ').slice(0, 16)}</b><span>今日已收盘{slots.length}根 · 日K背景截至 {String(report.daily_as_of).slice(0, 10)}</span><p>{report.score_scope}。所有记录均为观察，尚未满足完整日K入场确认。</p></div>
       <IntradayFollowUp rows={report.follow_up} industries={industries} />
+      <IntradayConfirmations key={`${report.run_id}:${report.created_at}`} rows={report.base_confirmations} runId={report.run_id} industries={industries} />
       <h3 className="intraday-section-title">盘中观察信号</h3>
       <div className="tracking-stats intraday-stats">
         <div><span>采集范围</span><strong>{report.universe}<small>只</small></strong><p>当前已保存的非ST股票池</p></div>

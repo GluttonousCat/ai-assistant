@@ -1,0 +1,71 @@
+import { useEffect, useState } from 'react'
+import { platformApi } from '../platformApi'
+import IndustryLabel from './IndustryLabel'
+import TrendChart from './TrendChart'
+
+const STATE_LABEL = { confirmed: '本轮确认', holding: '仍守突破位', failed: '确认失效' }
+const TRACKING = { selection_mode: 'tracking' }
+const stamp = (value) => String(value || '').replace('T', ' ').slice(0, 16)
+const number = (value) => Number.isFinite(value) ? value.toFixed(2) : '—'
+
+function ConfirmationChart({ row, runId }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [focus, setFocus] = useState(1)
+  const { ts_code: code, confirmed_at: confirmation } = row
+  useEffect(() => {
+    const controller = new AbortController()
+    platformApi.marketIntradayChart(code, runId, '60F', { signal: controller.signal }).then((chart) => {
+      if (controller.signal.aborted) return
+      if (chart.issue || !chart.data?.length) {
+        setError(chart.issue || '本轮缺少 60F 图表数据')
+        return
+      }
+      // The ranked watch can share this chart and mark a different origin.
+      setData(chart.data.map((bar) => ({ ...bar, tracking_signal: stamp(bar.bar_end) === stamp(confirmation) })))
+    }).catch((e) => { if (!controller.signal.aborted) setError(e.message) })
+    return () => controller.abort()
+  }, [code, runId, confirmation, attempt])
+  return <div className="intraday-confirmation-detail">
+    <p>结构起点 {stamp(row.origin).slice(5)} · 确认收盘 {number(row.close)} · 本轮收盘 {number(row.last_close)} · 原防守位 {number(row.stop_price)}</p>
+    {data ? <>
+      <button className="trend-chart-reset" type="button" onClick={() => setFocus((value) => value + 1)}>定位放量确认</button>
+      <TrendChart data={data} config={TRACKING} instrumentKey={`${runId}:${code}:confirmation`}
+        stop={row.stop_price} stopLabel="原结构防守" referenceLabel="放量确认" focusSignal={focus} />
+    </> : error ? <div className="trend-notice error" role="alert">{error} <button className="btn ghost" type="button" onClick={() => {
+      setError('')
+      setAttempt((value) => value + 1)
+    }}>重新读取</button></div> : <p role="status">正在读取本轮 60F 图…</p>}
+  </div>
+}
+
+export default function IntradayConfirmations({ rows, runId, industries }) {
+  const [selected, setSelected] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  if (!rows) return null
+  const shown = expanded ? rows : rows.slice(0, 3)
+  return <section className="intraday-follow intraday-confirmations" aria-label="底部放量确认">
+    <h3>底部放量确认 <small>{rows.length} 只</small></h3>
+    {rows.length ? <>
+      <p>跟踪原有底部结构的突破与守稳，入场资格仍按候选规则判断。</p>
+      <ul>{shown.map((row) => {
+        const open = selected === row.ts_code
+        return <li key={row.ts_code}>
+          <button type="button" className="intraday-confirmation-row" aria-expanded={open}
+            aria-label={`${row.name} ${open ? '收起' : '展开'}放量确认详情`} onClick={() => setSelected(open ? '' : row.ts_code)}>
+            <span className="stock-name-line"><b>{row.name}</b><small>{row.ts_code}</small><IndustryLabel code={row.ts_code} industries={industries} /></span>
+            <span>{stamp(row.confirmed_at).slice(11)} · {STATE_LABEL[row.state] || '待核验'}</span>
+            <span>突破 {number(row.level)} · 同时段量比 {number(row.slot_volume_ratio)}×</span>
+            <span className={row.within_risk === false ? 'confirmation-over-limit' : ''}>确认时风险 {number(row.risk_pct)}%{row.within_risk === false ? ' · 超限' : ''}</span>
+            <span className="confirmation-chart-toggle">{open ? '收起图表' : '查看 60F'}</span>
+          </button>
+          {open && <ConfirmationChart row={row} runId={runId} />}
+        </li>
+      })}</ul>
+      {rows.length > 3 && <button type="button" className="trend-chart-reset" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? '收起其余标的' : `查看其余 ${rows.length - 3} 只`}
+      </button>}
+    </> : <p>本日截至当前轮次暂无放量确认。</p>}
+  </section>
+}

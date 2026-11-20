@@ -8,6 +8,7 @@ import pandas as pd
 
 from core.logger import get_logger
 from skills.trend import MIN_CANDIDATE_SCORE
+from skills.trend.base_confirmation import confirmation_today
 from skills.trend.intraday_followup import build_followup, visible_followup
 from skills.trend.mtf import MtfConfig, minute_context
 from skills.trend.parent_context import annotate_summary
@@ -88,10 +89,14 @@ def chart(code, run_id=None, timeframe="60F"):
         raise ValueError("仅支持日K与60F")
     # Read the requested archive even while the next session is being published.
     report = intraday_report(run_id)
-    candidate = next((r for r in report["data"] if r["ts_code"] == code), None) if report else None
-    if candidate is None:
+    if not report:
         raise LookupError("该股票不在已发布盘中观察名单中")
-    return chart_at_snapshot(code, report, timeframe, (candidate.get("trend60") or {}).get("origin"))
+    candidate = next((r for r in report["data"] if r["ts_code"] == code), None)
+    confirmation = next((r for r in report.get("base_confirmations", ()) if r["ts_code"] == code), None)
+    if candidate is None and confirmation is None:
+        raise LookupError("该股票不在已发布盘中观察名单中")
+    marker = (candidate.get("trend60") or {}).get("origin") if candidate else confirmation["confirmed_at"]
+    return chart_at_snapshot(code, report, timeframe, marker)
 
 
 def chart_at_snapshot(code, report, timeframe="60F", origin=None):
@@ -133,6 +138,13 @@ def chart_at_snapshot(code, report, timeframe="60F", origin=None):
             "config": {"selection_mode": "tracking"}, "history_years": 5 if timeframe == "1D" else None}
 
 
+def _possible_breakout(minute, cutoff):
+    # Only today's four closed bars can contain a new event.
+    tail = minute.tail(12)
+    ceilings = tail.high.shift().rolling(8).max()
+    return bool(((pd.to_datetime(tail.bar_end) >= cutoff.normalize()) & (tail.close > ceilings)).any())
+
+
 def observe(minute, daily, cutoff, daily_cutoff, config):
     minute, mi = adjust_prices(minute)
     daily, di = adjust_prices(daily)
@@ -147,14 +159,26 @@ def observe(minute, daily, cutoff, daily_cutoff, config):
     if pd.Timestamp(daily.bar_end.max()) >= pd.Timestamp(cutoff).normalize():
         raise ValueError("盘中观察只能使用此前已完成的日K背景")
     cfg = MtfConfig(**config)
+    liquidity = float(daily.amount.tail(20).mean()) if len(daily) >= 20 else 0.
+    check_confirmation = (cfg.fresh_reversal and liquidity >= cfg.min_daily_amount
+                          and minute.bar_end.is_unique and _possible_breakout(minute, pd.Timestamp(cutoff)))
     # A rising M8 is mandatory for a fresh reversal. Its one-bar change equals
     # (close[t] - close[t-8]) / 8. Skip full state reconstruction on clear declines.
     if cfg.fresh_reversal and len(minute) > cfg.fast:
         recent = minute.tail(cfg.fast + 1)
         prior_close = float(recent.close.iloc[0])
-        if minute.bar_end.is_unique and recent.close.iloc[-1] < prior_close * (1 - 1e-10):
+        if not check_confirmation and minute.bar_end.is_unique and recent.close.iloc[-1] < prior_close * (1 - 1e-10):
             return {"status": "filtered", "issue": "60F短均线尚未转升"}
     evaluated = minute_context(minute, cfg)
+    result = _candidate(evaluated, daily, cutoff, daily_cutoff, cfg, liquidity)
+    if check_confirmation:
+        event = confirmation_today(evaluated, cfg)
+        if event:
+            result["base_confirmation"] = event
+    return result
+
+
+def _candidate(evaluated, daily, cutoff, daily_cutoff, cfg, liquidity):
     last = evaluated.iloc[-1]
     if not cfg.fresh_reversal or not bool(last.get("reversal_fresh", False)):
         return {"status": "filtered", "issue": "没有现行规则的低位早期60F结构"}
@@ -163,7 +187,6 @@ def observe(minute, daily, cutoff, daily_cutoff, config):
         return {"status": "data_missing", "issue": "结构或波动预热不足"}
     stop = min(floor - .15 * atr, close - cfg.stop_atr * atr)
     risk = (close - stop) / close * 100
-    liquidity = float(daily.amount.tail(20).mean()) if len(daily) >= 20 else 0.
     trend_ok = bool(last.trend_ready)
     risk_ok = stop > 0 and 0 < risk <= cfg.max_risk_pct
     extension = (close - float(last[f"ma{cfg.mid}"])) / atr
