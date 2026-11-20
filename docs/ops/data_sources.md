@@ -274,7 +274,8 @@ BaoStock已加入`pyproject.toml`的可选依赖`market`组；AKShare沿用项�
 - 股票×交易日五分类（按上市日核算应有1,067,823对）：完整1,066,567（99.88%）、部分缺根16（7只股票的供应商数据洞，其中000691.SZ 1/7与603813.SH 4/9同60F缺根互相印证，其余11个股票日60F完整仅30F缺1~3根）、已确认全天停牌1,240（195个交易日全部由Tushare suspend_d S记录解释）、参考缺失0、有成交零K线0；成交额NULL为0。
 - 全池合成对账：可比4,246,047组合成60F，一致4,246,047（100%）；价格/成交量差异0，最大金额差0.0001元；30F有而60F无0，60F有而30F无19（即上述供应商洞对应槽位）。
 - 幂等：重复运行内容哈希一致；缺一根→审计error→补跑恢复ok已实测。7只缺根股检查点保留error供重试，不编造行情；当日增量窗口（最近5个交易日）无缺根，不阻塞调度。
-- 明细：`output/market/intraday_30f/`（ledger jsonl、`*_audit.json`、`*_coverage.json`、`*_samples.json`、`universe_frozen.json`）。
+- 2026-11-20 当天（15:09~15:27 收盘后手动增量）：5070只中5066只×8根完整，4只无K线（000635/600185/600567/688798）经Tushare suspend_d全部确认为当日全天停牌；当日60F同为5066只×4根。因11-20日线/因子17点才入库，该轮回执reference_gaps=5066属预期，因子入库后的下一次增量自愈为complete。
+- 明细：`output/market/intraday_30f/`（ledger jsonl、`*_audit.json`、`*_coverage.json`、`*_samples.json`、`universe_frozen.json`、`DELIVERY.md` 交付说明）。
 
 | 历史问题/根因 | 处理方案 |
 |---|---|
