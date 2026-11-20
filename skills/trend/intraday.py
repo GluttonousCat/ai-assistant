@@ -88,8 +88,14 @@ def chart(code, run_id=None, timeframe="60F"):
         raise ValueError("仅支持日K与60F")
     # Read the requested archive even while the next session is being published.
     report = intraday_report(run_id)
-    if not report or not any(r["ts_code"] == code for r in report["data"]):
+    candidate = next((r for r in report["data"] if r["ts_code"] == code), None) if report else None
+    if candidate is None:
         raise LookupError("该股票不在已发布盘中观察名单中")
+    return chart_at_snapshot(code, report, timeframe, (candidate.get("trend60") or {}).get("origin"))
+
+
+def chart_at_snapshot(code, report, timeframe="60F", origin=None):
+    """Build display bars against the supplied published cutoffs."""
     cutoff, daily_cutoff = pd.Timestamp(report["as_of"]), pd.Timestamp(report["daily_as_of"])
     if daily_cutoff >= cutoff.normalize():
         raise ValueError("盘中日K背景必须早于当天")
@@ -118,10 +124,10 @@ def chart(code, run_id=None, timeframe="60F"):
         frame = frame.tail(1000)
     fields = ["bar_end", "open", "high", "low", "close", "volume", "amount", "ma8", "ma13", "ma21"]
     bars = json.loads(frame[fields].to_json(orient="records", date_format="iso"))
-    origin = next(r for r in report["data"] if r["ts_code"] == code)["trend60"]["origin"]
     for bar in bars:
         bar["eligible"] = False
-        bar["tracking_signal"] = pd.Timestamp(bar["bar_end"]) == pd.Timestamp(origin) if timeframe == "60F" else str(bar["bar_end"])[:10] == str(origin)[:10]
+        bar["tracking_signal"] = bool(origin) and (pd.Timestamp(bar["bar_end"]) == pd.Timestamp(origin)
+                                                   if timeframe == "60F" else str(bar["bar_end"])[:10] == str(origin)[:10])
     return {"run_id": report["run_id"], "code": code, "as_of": str(cutoff),
             "daily_as_of": str(daily_cutoff), "timeframe": timeframe, "data": bars,
             "config": {"selection_mode": "tracking"}, "history_years": 5 if timeframe == "1D" else None}

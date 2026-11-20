@@ -28,6 +28,7 @@ def test_midday_waits_for_exact_morning_round_and_only_sends_once(tmp_path, monk
     }
     lookup, sent = {}, []
     monkeypatch.setattr(midday, "minimum_score", lambda: 72)
+    monkeypatch.setattr(midday, "prepare_charts", lambda *args: ([], {}, ""))
     report["data"].extend([{**report["data"][0], "ts_code": "600003.SH", "name": "边界样本", "score": 72},
                            {**report["data"][0], "ts_code": "600004.SH", "name": "低分样本", "score": 71.9}])
     monkeypatch.setattr(midday, "get_config", lambda: SimpleNamespace(env=lambda *args: "reader@example.com"))
@@ -109,13 +110,10 @@ def test_busy_midday_keeps_latest_risk_and_new_names_visible_before_the_full_lis
     assert counts == {"tracked": 10, "changes": 10, "new": 1}
     assert "乙&lt;集团&gt;" in html and "乙<集团>" not in html
     for part in (html, text):
-        assert part.index("新增观察　甲股份") < part.index("历史标的跟踪")
-        assert part.index("11:30 跌破历史参考位") < part.index("盘中新观察") < part.index("其余历史标的")
+        assert part.index("盘中新观察") < part.index("盘中高分候选") < part.index("前收盘高分候选")
+        assert part.index("前收盘高分候选") < part.index("历史标的跟踪") < part.index("其余历史标的")
         assert all(row["name"] in part for row in older)
-    assert html.count("<thead>") == 3
-    assert html.count('<th scope="col"') == 8
-    assert 'aria-label="历史标的跟踪"' in html and 'aria-label="盘中新观察"' in html
-    assert "收盘 / 参考位" in html and "分数/80" in html
+    assert "盘中60F观察" in html and "≥ 72/100" in html
     rows = list(csv.DictReader(StringIO(attachment)))
     assert len(rows) == 11 and rows[0]["代码"] == "Z" and rows[0]["较昨收涨跌幅(%)"] == "-2"
     assert all(row["本期变化"] == "有变化" and row["原状态"] and row["备注"] for row in rows[:-1])

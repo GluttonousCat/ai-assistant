@@ -22,6 +22,8 @@ def opportunity(row):
 
 
 def _signal_marker(row):
+    if row.get("tracking_signal"):
+        return "o", "#dfb671"
     confirmed = row.get("eligible")
     watch = row.get("first_watch") or row.get("resume_watch") or row.get("reversal_ignition")
     if not (confirmed or watch or row.get("swing_ignition")):
