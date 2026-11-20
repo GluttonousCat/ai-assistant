@@ -112,7 +112,10 @@ def test_busy_midday_keeps_latest_risk_and_new_names_visible_before_the_full_lis
         assert part.index("新增观察　甲股份") < part.index("历史标的跟踪")
         assert part.index("11:30 跌破历史参考位") < part.index("盘中新观察") < part.index("其余历史标的")
         assert all(row["name"] in part for row in older)
-    assert html.count("<h3") == 4
+    assert html.count("<thead>") == 3
+    assert html.count('<th scope="col"') == 8
+    assert 'aria-label="历史标的跟踪"' in html and 'aria-label="盘中新观察"' in html
+    assert "收盘 / 参考位" in html and "分数/80" in html
     rows = list(csv.DictReader(StringIO(attachment)))
     assert len(rows) == 11 and rows[0]["代码"] == "Z" and rows[0]["较昨收涨跌幅(%)"] == "-2"
     assert all(row["本期变化"] == "有变化" and row["原状态"] and row["备注"] for row in rows[:-1])

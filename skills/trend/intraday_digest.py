@@ -69,20 +69,42 @@ def _round_summary(changes):
     return f"11:30　{lead}{more}。"
 
 
-def _item_html(item, color):
-    name, code, event, basis, context = map(escape, item)
-    detail = f'<p style="margin:5px 0;font-size:16px;line-height:1.55">{basis}</p>' if basis else ""
-    return f'''<tr><td style="padding:12px 16px;border-bottom:1px solid #dce4e1">
-<h3 style="margin:0;font-size:19px;line-height:1.45">{name} <span style="font-size:14px;font-weight:normal;color:#53655e">{code}</span></h3>
-<p style="margin:4px 0;font-size:16px;line-height:1.5;font-weight:bold;color:{color}">{event}</p>{detail}
-<p style="margin:4px 0 0;font-size:14px;line-height:1.5;color:#53655e">{context}</p></td></tr>'''
+def _stack(value, *notes):
+    secondary = "".join(f'<br><span style="font-size:13px;color:#455a51">{escape(str(n))}</span>'
+                        for n in notes if n)
+    return escape(str(value)) + secondary
 
 
-def _section_html(title, note, items, color):
-    header = f'''<tr><td style="padding:16px 16px 10px;background:#f0f4f1">
-<h2 style="margin:0;font-size:19px">{title}</h2>
-<p style="margin:4px 0 0;font-size:15px;line-height:1.5">{escape(note)}</p></td></tr>'''
-    return header + "".join(_item_html(item, color) for item in items)
+def _table(title, note, columns, rows):
+    heading = (f'<h2 style="margin:0;font-size:18px">{escape(title)}</h2>'
+               f'<p style="margin:2px 0 7px;font-size:14px">{escape(note)}</p>')
+    if rows:
+        headers = "".join(f'<th scope="col" width="{width}%" style="padding:5px;text-align:left">{label}</th>'
+                          for label, width in columns)
+        lines = []
+        for index, cells in enumerate(rows):
+            parts = []
+            for col, content in enumerate(cells):
+                tag, scope = ("th", ' scope="row"') if col == 0 else ("td", "")
+                parts.append(f'<{tag}{scope} valign="top" style="border:1px solid #cbd7d0;padding:6px;text-align:left">'
+                             f'{content}</{tag}>')
+            shade = "#ffffff" if index % 2 == 0 else "#f3f6f4"
+            lines.append(f'<tr bgcolor="{shade}">{"".join(parts)}</tr>')
+        heading += (f'<table aria-label="{escape(title)}" width="100%" cellspacing="0" cellpadding="0" '
+                    'style="border-collapse:collapse;table-layout:fixed;font-size:15px;line-height:1.4">'
+                    f'<thead><tr bgcolor="#dae6de">{headers}</tr></thead><tbody>{"".join(lines)}</tbody></table>')
+    return f'<tr><td style="padding:10px 8px 2px">{heading}</td></tr>'
+
+
+def _tracking_cells(row):
+    quote = "待核验" if row.get("close") is None else f'{row["close"]:.2f}'
+    level = row.get("support")
+    reference = "参考位待核验" if level is None else "参考 " + f"{level:.4f}".rstrip("0").rstrip(".")
+    pct = row.get("change_pct")
+    return (_stack(row["name"], row["ts_code"]),
+            _stack("；".join(row["events"]), f'{row["last_seen"]} {row.get("previous_state") or "原状态待核验"}',
+                   "" if row.get("scan_verified") else "11:30 扫描待核验"),
+            _stack(quote, reference, f"较昨收 {pct:+.2f}%" if pct is not None else ""))
 
 
 def _remaining_groups(rows):
@@ -154,29 +176,32 @@ def render(report, *, minimum=MIN_CANDIDATE_SCORE):
         footnote += f"仍在跟踪的标的中，{unknown} 只的扫描状态待核验。"
     if "follow_up" not in report:
         footnote += "本期为旧归档，历史变化按当轮截止行情复核；缺少逐股扫描记录的状态列为待核验。"
-    sections = (("历史标的跟踪", summary, featured, "#79431d"), ("盘中新观察", new_note, new_items, "#176551"))
+    sections = (("历史标的跟踪", summary, featured), ("盘中新观察", new_note, new_items))
     paragraphs = [headline, lead, new_lead, cutoff]
-    for title, note, items, _ in sections:
+    for title, note, items in sections:
         paragraphs.append(title + "\n" + note)
         paragraphs.extend("\n".join(filter(None, (f"{name} {code}", event, basis, context)))
                           for name, code, event, basis, context in items)
-    body = "".join(_section_html(*section) for section in sections)
+    body = _table("历史标的跟踪", summary, (("标的", 25), ("变化 / 原状态", 43), ("收盘 / 参考位", 32)),
+                  [_tracking_cells(row) for row in changes[:_FEATURED]])
+    body += _table("盘中新观察", new_note, (("标的", 25), ("分数/80", 20), ("信号依据", 55)),
+                   [(_stack(name, code), _stack(score.removesuffix("/80 分")), _stack(context, reason))
+                    for name, code, score, reason, context in new_items])
     if remaining:
         paragraphs.append("其余历史标的")
-        body += '<tr><td style="padding:14px 16px 0"><h2 style="margin:0;font-size:18px">其余历史标的</h2></td></tr>'
+        body += _table("其余历史标的", "按发生时间和变化归类。", (("跟踪变化", 35), ("标的名单", 65)),
+                       [(_stack(event), _stack(names)) for event, names in remaining])
         for event, names in remaining:
             paragraphs.append(f"{event}\n{names}")
-            body += (f'<tr><td style="padding:8px 16px;font-size:15px"><strong>{escape(event)}</strong><br>'
-                     f'{escape(names)}</td></tr>')
     text = "\n\n".join([*paragraphs, footnote])
     html = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;background:#eef2ef;color:#1b332b;font:16px/1.55 Arial,'Microsoft YaHei',sans-serif">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
 <!--[if mso]><table role="presentation" width="640"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:640px;table-layout:fixed;text-align:left;overflow-wrap:break-word">
-<tr><td bgcolor="#173d34" style="padding:16px;color:#fff">
+<tr><td bgcolor="#173d34" style="padding:10px 12px;color:#fff">
 <h1 style="margin:0 0 8px;font-size:19px;color:#cce3d8">{headline}</h1>
-<p style="margin:0;font-size:20px;line-height:1.45;font-weight:bold">{escape(lead)}</p>
+<p style="margin:0;font-size:17px;line-height:1.45;font-weight:bold">{escape(lead)}</p>
 <p style="margin:8px 0;font-size:17px">{escape(new_lead)}</p>
 <p style="margin:0;font-size:13px;color:#e1ede7">{escape(cutoff)}</p></td></tr>
 {body}<tr><td style="padding:14px 16px;font-size:15px">{escape(footnote)}</td></tr>
