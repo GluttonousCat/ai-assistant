@@ -251,3 +251,34 @@ BaoStock已加入`pyproject.toml`的可选依赖`market`组；AKShare沿用项�
 只在全池覆盖至少95%后发布独立观察结果；这不代表网页源具有实时服务承诺。
 前端按已发布轮次读取库内K线，可拖拽及切日K/60F；HTTP不会访问新浪或AKShare供应商。
 日内时点、重试及启动补漏见[行情定时更新](daily_sync.md)。
+
+### 5.5 原生30分钟K线（2026-11-20 首次全量入库）
+
+入口与口径：
+
+- 采集：`python -m workflows.market.sync_intraday_30f`（首次回补/手动补跑）；`--incremental` 为调度同款缺口增量。
+- 数据源与60F完全一致：`tools/market/sina_transport.fetch_sina_history(period=30)`，akshare-sina 原生不复权，滚动窗口单次1970根。
+  2026年内日期始终在窗口内（窗口起点约一年前），超出窗口的历史缺口不伪标新浪、不跨源拼接；若未来引入 BaoStock 补史须单独 source 并验证重叠区间。
+- 股票池：`stock.listed_universe_snapshot` 当前非ST上市名单（含北交所），首次回补冻结于 `output/market/intraday_30f/universe_frozen.json`（快照日期与冻结时间如实记录，存在幸存者偏差）；每日增量改用当天最新名单，新股由逐日审计自动纳入。
+- 存储：复用 `stock.intraday_bar`，`interval_minutes=30`、`source='akshare-sina'`、`adjustment='none'`，主键 `(ts_code, interval_minutes, bar_end, source, adjustment)`；bar_end 为 Asia/Shanghai 收盘时刻，完整交易日八个时点 10:00/10:30/11:00/11:30/13:30/14:00/14:30/15:00。volume 股、amount 元（缺失保留 NULL 计入审计，与0可区分）；原始价入库，复权由使用方按 `stock.adj_factor` 关联。
+- 回执：复用 `stock.intraday_sync_state`，按股票/周期/来源/复权/请求区间隔离，30F 与 60F 回执互不干扰。
+- **ok 语义**：`save_audited_result` 在单股短事务内对照 `stock.daily` 有成交日核对每日根数（30F 应为8根）与合法时点，审计完整才记 ok；"非空即ok"仅保留在旧60F路径（其后置 listed_audit 补核）。抓到的有效K线在 error 检查点下也保留，重试只补真正缺失。
+- 调度：`daily_scheduler` 在17:00日K/60F/指数之后执行 30F 缺口增量（最近5个交易日重叠复核），失败进30分钟重试循环但**绝不阻塞**日线、60F、快照与邮件；启动自检含 30F 状态文件 `output/market/intraday_30f/status.json`。服务需重启一次才会加载该调度（无热重载）。
+- 增量按 `listed_audit` 实际缺口选股；目标日日线尚未入库时（如15点后手动运行）退化为"最后K线日期<目标日"的实际新鲜度判断，避免静默跳过当天。
+- 查询：`GET /api/v1/market/bars?period=30` 与 MCP `query_intraday(period=30)` 已支持（最多1000根）；全年覆盖率用仓储统计（`workflows.market.audit_intraday_30f`）。
+
+验收与对账（2026-11-20 实测）：
+
+- 四只样本股（002916/002463/002080/920001.BJ）先跑通抓取→入库→读回→对账；与同源原生60F合成对账（两根30F按 bar_end 严格+30分钟配对，不跨午休/隔夜）3392组全部一致，最大金额差0.0001元。
+- 首次全量回补（2026-01-01~11-19）：冻结名单5070只（2026-11-19快照），8,532,641根30F，首根2026-01-05 10:00、末根2026-11-19 15:00；新浪滚动窗口完整覆盖2026年内，无需第二来源。
+- 股票×交易日五分类（按上市日核算应有1,067,823对）：完整1,066,567（99.88%）、部分缺根16（7只股票的供应商数据洞，其中000691.SZ 1/7与603813.SH 4/9同60F缺根互相印证，其余11个股票日60F完整仅30F缺1~3根）、已确认全天停牌1,240（195个交易日全部由Tushare suspend_d S记录解释）、参考缺失0、有成交零K线0；成交额NULL为0。
+- 全池合成对账：可比4,246,047组合成60F，一致4,246,047（100%）；价格/成交量差异0，最大金额差0.0001元；30F有而60F无0，60F有而30F无19（即上述供应商洞对应槽位）。
+- 幂等：重复运行内容哈希一致；缺一根→审计error→补跑恢复ok已实测。7只缺根股检查点保留error供重试，不编造行情；当日增量窗口（最近5个交易日）无缺根，不阻塞调度。
+- 明细：`output/market/intraday_30f/`（ledger jsonl、`*_audit.json`、`*_coverage.json`、`*_samples.json`、`universe_frozen.json`）。
+
+| 历史问题/根因 | 处理方案 |
+|---|---|
+| save_result 非空即ok，供应商部分返回也算完成 | 30F 新增 save_audited_result 事务内逐日审计；listed_audit/reference_gaps/flag_intraday_gaps 参数化 interval，60F 调用默认不变 |
+| 30F 与 60F 回执/审计条件混用 | 所有仓储审计函数显式 interval 参数；completed_codes/flag 按周期隔离，集成测试覆盖 |
+| 收盘后日线未就绪时增量静默跳过当天 | 增量 pending 在日线参照缺失时退化为实际K线新鲜度判断 |
+| 调度测试未mock新入口，触发真实增量 | test_daily_schedule autouse fixture 补 mock `_run_intraday_30f` 与 needs_sync；回补CLI与增量共用 sync.lock，测试残留回执已清理 |

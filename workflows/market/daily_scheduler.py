@@ -73,6 +73,13 @@ def _run_index_incremental(target: date) -> dict:
     return refresh_index_bars(target)
 
 
+def _run_intraday_30f(target: date) -> dict:
+    """Thread-pool entry: audited 30F gap repair, isolated from the 60F pipeline."""
+    from workflows.market.sync_intraday_30f import run_incremental
+
+    return run_incremental(target)
+
+
 class DailySyncScheduler:
     """Daily incremental-sync scheduler."""
 
@@ -120,11 +127,12 @@ class DailySyncScheduler:
             self._retry_target, self._retry_count = end, 0
         self._retry_at = None
         if (result.get("status") != "complete"
-                or result.get("index_daily", {}).get("status", "complete") != "complete"):
+                or result.get("index_daily", {}).get("status", "complete") != "complete"
+                or result.get("intraday_30f", {}).get("status", "complete") != "complete"):
             self._retry_count += 1
             if self._retry_count <= 3:
                 self._retry_at = _market_time() + timedelta(minutes=30)
-                logger.warning("股票或指数行情未完成，30分钟后第%s次重试", self._retry_count)
+                logger.warning("股票、指数或30F行情未完成，30分钟后第%s次重试", self._retry_count)
         else:
             self._retry_count = 0
 
@@ -146,6 +154,13 @@ class DailySyncScheduler:
         except Exception as error:
             logger.warning("指数日K同步异常: %s", type(error).__name__)
             result["index_daily"] = {"status": "error", "error_type": type(error).__name__}
+        # 30F runs after daily/60F and is isolated: its failures never block
+        # the daily refresh, the 60F pipeline or the digest schedules.
+        try:
+            result["intraday_30f"] = await asyncio.to_thread(_run_intraday_30f, end)
+        except Exception as error:
+            logger.warning("30F分钟线增量异常: %s", type(error).__name__)
+            result["intraday_30f"] = {"status": "error", "error_type": type(error).__name__}
         self._record_retry(end, result)
 
         # On an incomplete market refresh, return to the retry loop immediately.
@@ -221,14 +236,17 @@ class DailySyncScheduler:
 
     async def _resume_market(self, expected):
         from workflows.market.refresh import needs_refresh
+        from workflows.market.sync_intraday_30f import needs_sync as needs_30f
         from tools.market.sync_index import pending_index_days
 
         missing = await asyncio.to_thread(needs_refresh, expected)
-        if missing or await asyncio.to_thread(pending_index_days, expected):
-            logger.info("行情自检: 补齐行情至 %s，需更新股票快照=%s", expected, missing)
+        missing_30f = await asyncio.to_thread(needs_30f, expected)
+        if missing or missing_30f or await asyncio.to_thread(pending_index_days, expected):
+            logger.info("行情自检: 补齐行情至 %s，需更新股票快照=%s，需补30F=%s",
+                        expected, missing, missing_30f)
             await self._run_sync(include_financial=False, end=expected, refresh_quotes=missing)
         else:
-            logger.info("行情自检: 股票日K/60F/快照与指数日K已完成至 %s", expected)
+            logger.info("行情自检: 股票日K/60F/30F/快照与指数日K已完成至 %s", expected)
             self._record_retry(expected, {"status": "complete"})
 
     async def _loop(self):

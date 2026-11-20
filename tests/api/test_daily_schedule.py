@@ -9,6 +9,9 @@ from tools.market import sync_index
 def isolate_index_sync(monkeypatch):
     monkeypatch.setattr(sync_index, "pending_index_days", lambda target: {})
     monkeypatch.setattr(scheduler, "_run_index_incremental", lambda target: {"status": "complete"})
+    # 30F repair hits the provider and PG; scheduler tests must stay offline.
+    monkeypatch.setattr(scheduler, "_run_intraday_30f", lambda target: {"status": "complete"})
+    monkeypatch.setattr("workflows.market.sync_intraday_30f.needs_sync", lambda target: False)
 
 
 def test_next_slot_uses_shanghai_not_host_or_utc_clock(monkeypatch):

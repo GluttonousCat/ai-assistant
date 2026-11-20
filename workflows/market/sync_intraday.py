@@ -25,21 +25,28 @@ logger = get_logger(__name__)
 SOURCE = "akshare-sina"
 
 
-def sync_one(code: str, start: str, end: str, pace: float) -> dict:
+def sync_one(code: str, start: str, end: str, pace: float,
+             interval: int = 60, audited: bool = False) -> dict:
+    """Fetch one symbol and commit bars with its checkpoint atomically.
+
+    audited=True additionally requires per-day completeness against stock.daily
+    before the checkpoint may say ok; fetched bars survive an error checkpoint.
+    """
     frame = None
     last_error = None
+    saver = repository.save_audited_result if audited else repository.save_result
     for attempt in range(3):
         try:
             if frame is None:
-                frame = fetch_sina_history(code, start, end)
-            result = repository.save_result(code, 60, SOURCE, start, end, frame)
+                frame = fetch_sina_history(code, start, end, period=interval)
+            result = saver(code, interval, SOURCE, start, end, frame)
             time.sleep(pace)
             return result
         except Exception as error:
             last_error = f"{type(error).__name__}: {error}"[:500]
             time.sleep(1 + attempt * 2)
     try:
-        repository.save_result(code, 60, SOURCE, start, end, None, last_error)
+        repository.save_result(code, interval, SOURCE, start, end, None, last_error)
     except Exception as error:
         logger.error("保存失败状态失败 %s: %s", code, type(error).__name__)
     return {"ts_code": code, "status": "error", "error": last_error, "rows": 0}
@@ -101,7 +108,7 @@ def main() -> int:
     report = root / f"{run_id}_audit.json"
     report.write_text(json.dumps(audit, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     print(json.dumps({"report": str(report), **audit["counts"], "failures": len(failures)}, default=str))
-    return 1 if failures or audit["gaps_against_daily"] or audit["invalid_60m_grid_samples"] else 0
+    return 1 if failures or audit["gaps_against_daily"] or audit["invalid_grid_samples"] else 0
 
 
 if __name__ == "__main__":
