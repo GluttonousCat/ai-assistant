@@ -6,6 +6,34 @@ import numpy as np
 
 DIGEST_DAILY_BARS = 96
 MINUTE_BARS = 134
+TYPES = {"trend_pullback": ("↑ 趋势回调", "#80b8ff"), "base_rebound": ("■ 底部反转", "#c6a0f6")}
+
+
+def opportunity(row):
+    context = row.get("context_pattern")
+    if context in TYPES:
+        return TYPES[context]
+    kind = row.get("pattern") or row.get("family")
+    if not kind and (row.get("setup_phase") == "pullback_resume" or (row.get("startup") or {}).get("phase") == "pullback_resume"):
+        kind = "trend_pullback"
+    if not kind and row.get("reversal_ignition"):
+        kind = "base_rebound"
+    return TYPES.get(kind, ("· 待识别", "#97948c"))
+
+
+def _signal_marker(row):
+    confirmed = row.get("eligible")
+    watch = row.get("first_watch") or row.get("resume_watch") or row.get("reversal_ignition")
+    if not (confirmed or watch or row.get("swing_ignition")):
+        return None
+    kind = opportunity(row)
+    marker = "s" if kind == TYPES["base_rebound"] else "^"
+    if not confirmed and not watch:
+        return "o", "#97948c"
+    color = kind[1]
+    if kind not in TYPES.values():
+        color = "#68bea2" if confirmed else "#dfb671"
+    return marker if confirmed else "o", color
 
 
 def render_pair(daily, minute, *, stop=None):
@@ -81,12 +109,11 @@ def _render(panels, *, stop=None, overview=()):
             ax.text(.01, (stop-ymin)/(ymax-ymin), f"参考止损 {stop:.2f}", transform=ax.transAxes,
                     color="#e5a579", fontsize=13 if single else 9, fontproperties=font, va="bottom")
         for i, row in enumerate(rows):
-            entry = daily and row.get("eligible") is True
-            watch = not daily and bool(row.get("reversal_ignition") or row.get("resume_watch"))
-            if entry or watch:
-                kind = row.get("context_pattern") or row.get("pattern")
-                color = "#80b8ff" if kind == "trend_pullback" else "#c6a0f6" if kind == "base_rebound" else "#dfb671"
-                ax.scatter(i, low[i]-span*.055, color=color, s=40, marker="^" if entry else "o", zorder=6,
+            style = _signal_marker(row)
+            if style:
+                marker, color = style
+                y = high[i] + span*.055 if row.get("reversal_ignition") else low[i] - span*.055
+                ax.scatter(i, y, color=color, s=40, marker=marker, zorder=6,
                            edgecolors="#11100f", linewidths=.6)
         ax.axhline(close[-1], color="#82745d", linewidth=.65, linestyle=":")
         if single:

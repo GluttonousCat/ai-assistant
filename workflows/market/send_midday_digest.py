@@ -6,8 +6,10 @@ import json
 
 from core.config import get_config
 from core.local_state import read_json, write_json
+from core.logger import get_logger
 from workflows.market.send_close_digest import MAX_MESSAGE_BYTES, _root, deliver_prepared, minimum_score, write_prepared
-from skills.trend.intraday_digest import render
+from skills.trend.intraday_digest import report_followup, render
+from skills.trend.intraday_followup import same_intraday_source
 from tools.kline.calendar import is_trading_day
 from tools.market.refresh_clock import SHANGHAI, market_time
 from tools.market.trend_data import intraday_report
@@ -15,17 +17,28 @@ from tools.notifications.email import MailNotConfigured, SmtpSettings, address, 
 
 SEND_TIME = time(11, 55)
 RETRY_UNTIL = time(13, 30)
+logger = get_logger(__name__)
 
 
-def _morning_report(day):
+def _morning_report(day, *, preview=False):
     run_id = f"{day}_1130"
     report = intraday_report(run_id)
     if not report or report.get("run_id") != run_id or report.get("as_of") != f"{day} 11:30:00":
         return None
-    opening = intraday_report(f"{day}_1030")
-    if (opening and opening.get("as_of") == f"{day} 10:30:00"
-            and all(opening.get(k) == report.get(k) for k in ("source_snapshot_run_id", "strategy_version", "config"))):
-        return {**report, "opening_follow_up": opening.get("follow_up", [])}
+    daily = str(report.get("daily_as_of") or "").replace("T", " ")
+    if daily[11:19] != "15:00:00" or daily[:10] >= str(day):
+        return None
+    if not preview and (not isinstance(report.get("follow_up"), list)
+                        or report.get("followup_status", "complete") != "complete"):
+        return None
+    try:
+        opening = intraday_report(f"{day}_1030")
+    except (OSError, ValueError) as error:
+        logger.warning("10:30 快照无法核验: %s", type(error).__name__)
+        opening = None
+    if (opening and opening.get("run_id") == f"{day}_1030" and opening.get("as_of") == f"{day} 10:30:00"
+            and same_intraday_source(opening, report) and (preview or isinstance(opening.get("follow_up"), list))):
+        return {**report, "opening_follow_up": report_followup(opening)}
     return report
 
 
@@ -52,20 +65,25 @@ def deliver_midday_once(now=None, *, deadline_notice=False):
     folder = _root() / "midday" / day.isoformat() / profile
 
     def prepare(state, output):
-        report = _morning_report(day)
+        try:
+            report = _morning_report(day)
+        except (OSError, ValueError) as error:
+            logger.warning("11:30 快照无法核验: %s", type(error).__name__)
+            report = None
         if report:
             html, payload, message_id, counts = _serialize(report, recipient, settings.sender)
         elif deadline_notice and clock >= RETRY_UNTIL:
             subject = f"Alpha Finance Radar | {day} | 午间行情更新延迟"
-            text = f"{day} 11:30 的早盘扫描仍未完成，本期暂无可核验的跟踪变化和新观察。"
-            html = f'<html lang="zh-CN"><body><h2>午间行情更新延迟</h2><p>{text}</p></body></html>'
+            text = f"{day} 11:30 的盘中快照及历史跟踪尚未全部就绪，本期暂无完整的午间清单。"
+            html = (f'<html lang="zh-CN"><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+                    f'</head><body><h2>午间行情更新延迟</h2><p>{text}</p></body></html>')
             message_id = f"<afr.midday.delay.{day}.{profile}@{settings.sender.split('@')[1]}>"
             payload = message(settings.sender, recipient, subject, text, html, {}, message_id).as_bytes(policy=policy.SMTP)
             counts = {}
         else:
             return {"status": "waiting_data", "target": f"{day} 11:30"}
         if len(payload) > MAX_MESSAGE_BYTES:
-            return {"status": "blocked", "reason": "午间邮件超过大小上限"}
+            return {"status": "blocked", "reason": "午间邮件超过8MiB", "message_bytes": len(payload), "counts": counts}
         parts = write_prepared(output, html, payload, message_id, {})
         return {"status": "prepared", "snapshot_run_id": report["run_id"] if report else None,
                 "as_of": report["as_of"] if report else None, "delay_notice": not report,
@@ -80,13 +98,14 @@ def deliver_midday_once(now=None, *, deadline_notice=False):
 
 def preview(day=None):
     day = day or datetime.now(SHANGHAI).date()
-    report = _morning_report(day)
+    report = _morning_report(day, preview=True)
     if not report:
         raise ValueError(f"{day} 11:30 尚无已发布扫描")
     folder = _root() / "midday" / "preview" / day.isoformat()
     html, payload, message_id, counts = _serialize(report, "preview@example.invalid", "radar@example.invalid", preview=True)
     write_prepared(folder, html, payload, message_id, {})
-    result = {"status": "preview", "as_of": report["as_of"], **counts, "html": str(folder / "part-01.html")}
+    result = {"status": "preview", "sent": False, "snapshot_run_id": report["run_id"], "as_of": report["as_of"],
+              **counts, "html": str(folder / "part-01.html"), "eml": str(folder / "part-01.eml")}
     write_json(folder / "manifest.json", result)
     return result
 

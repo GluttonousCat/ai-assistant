@@ -8,28 +8,19 @@ from operator import ge, gt
 
 from skills.trend import MIN_CANDIDATE_SCORE
 from skills.trend.chart_history import stock_chart as stock_detail
-from tools.market.chart_image import DIGEST_DAILY_BARS, MINUTE_BARS, render_digest_chart
+from tools.market.chart_image import DIGEST_DAILY_BARS, MINUTE_BARS, opportunity, render_digest_chart
 from tools.market.trend_data import digest_stock_context
 from tools.market.universe import risk_name
 
 DEFAULT_EMAIL_MIN_SCORE = MIN_CANDIDATE_SCORE
-TYPES = {"trend_pullback": ("↑ 趋势回调", "#80b8ff"), "base_rebound": ("■ 底部反转", "#c6a0f6")}
 CHARTS = {
-    "1D": ("日 K", f"最近 {DIGEST_DAILY_BARS} 日 · ▲ 入场标记"),
-    "60F": ("60F", f"最近 {MINUTE_BARS} 根 · ● 观察标记"),
+    "1D": ("日 K", f"近期 {DIGEST_DAILY_BARS} 根 · 下方为最长近 5 年概览"),
+    "60F": ("60F", f"近期 {MINUTE_BARS} 根 · 圆点为观察或背景信号"),
 }
 
 
-def opportunity(row):
-    context = row.get("context_pattern")
-    if context in TYPES:
-        return TYPES[context]
-    kind = row.get("pattern") or row.get("family")
-    if not kind and (row.get("setup_phase") == "pullback_resume" or row.get("startup", {}).get("phase") == "pullback_resume"):
-        kind = "trend_pullback"
-    if not kind and row.get("reversal_ignition"):
-        kind = "base_rebound"
-    return TYPES.get(kind, ("· 待识别", "#aaa294"))
+class IncompleteChart(ValueError):
+    """Published chart inputs do not cover the required cutoff or adjustment basis."""
 
 
 def select_stocks(snapshot, minimum=None, observations=True, *, exclusive=False):
@@ -70,13 +61,16 @@ def stock_cards(snapshot, rows):
             cutoff = timeframes.get(period, {}).get("as_of", snapshot["as_of"])
             detail = stock_detail(code, snapshot["metadata"]["start"], cutoff,
                                   snapshot["metadata"]["config"], period)
-            if detail.get("issue") or not detail["data"] or str(detail["data"][-1]["bar_end"])[:10] != str(cutoff)[:10]:
-                raise ValueError(f"{row['ts_code']} {period}图表数据不完整，日报未发送")
+            last_bar = str(detail["data"][-1]["bar_end"]).replace("T", " ")[:19] if detail["data"] else None
+            if detail.get("issue") or last_bar != str(cutoff).replace("T", " ")[:19]:
+                raise IncompleteChart(f"{code} {period}图表数据不完整")
             if detail.get("price_basis") != "forward_asof":
-                raise ValueError("日报图表必须使用与看板相同的真实因子前复权")
+                raise IncompleteChart(f"{code} {period} 前复权因子待核验")
             cid = f"stock-{code.replace('.', '-')}-{period.lower()}.{run_key}@afr.invalid"
             charts[period] = {"cid": cid, "png": render_digest_chart(detail, period, stop=_number(row.get("stop_price")))}
-        cards.append({"row": row, "charts": charts, "notes": stock_notes(row, context.get(code, {}))})
+        info = context.get(code, {})
+        cards.append({"row": row, "charts": charts, "industry_l2": info.get("industry_l2"),
+                      "notes": stock_notes(row, info)})
     return cards
 
 
@@ -138,6 +132,8 @@ def stock_notes(row, context):
         value = _number(row.get(key))
         if value is not None and value > 0:
             risk.append(f"{label} {value:.2f}{unit}")
+    if (_number(row.get("stop_price")) or 0) > 0:
+        risk.append("跌破该位需复核支撑")
     return {
         "标的概况": "，".join(basics) + "。" if basics else "同日标的资料暂缺。",
         "走势解读": "，".join(trend) + "。" if trend else "关注下方日 K 和 60F 结构。",
@@ -160,7 +156,8 @@ def _stock_figures(card, number):
 def _stock_card(card, number):
     row = card["row"]
     label, _ = opportunity(row)
-    identity = " · ".join(escape(str(value)) for value in (row["ts_code"], row.get("board"), label) if value)
+    industry = card.get("industry_l2") or "待核验"
+    identity = " · ".join(escape(str(value)) for value in (row["ts_code"], row.get("board"), f"申万二级 {industry}", label) if value)
     notes = card["notes"]
     signal = escape(notes.get("信号与风险", "")).replace("。 ", "。<br>")
     paragraphs = "".join(
@@ -182,20 +179,20 @@ def _stock_card(card, number):
 </td></tr></table><p aria-hidden="true" style="margin:0;font-size:10px;line-height:10px">&nbsp;</p>'''
 
 
-def render_html(snapshot, cards, report_day: date, minimum=DEFAULT_EMAIL_MIN_SCORE, *, preview=False, delayed=False, test=False):
+def render_html(snapshot, cards, report_day: date, minimum=DEFAULT_EMAIL_MIN_SCORE, *, preview=False, delayed=False, test=False, missing=()):
     cutoff = str(snapshot["as_of"]).replace("T", " ")[:16] if snapshot else "暂无"
     alert = ("测试邮件" if test else "本地预览" if preview else "行情更新延迟" if delayed else
              "休市日报" if snapshot and cutoff[:10] != report_day.isoformat() else "盘后日报")
     directory, groups = [], []
     for eligible, anchor, title, color in (
-        (True, "entries", "入场候选", "#14634c"),
+        (True, "entries", "已满足入场条件", "#14634c"),
         (False, "observations", "观察候选", "#3d587a"),
     ):
         members = [(i, card) for i, card in enumerate(cards, 1) if bool(card["row"].get("eligible")) == eligible]
         if not members:
             continue
         names = "　".join(
-            f'<a href="#brief-{i}" style="display:inline-block;color:#244c41;text-decoration:underline">{escape(card["row"]["name"])}</a>'
+            f'<a href="#brief-{i}" style="display:inline-block;color:#244c41;text-decoration:underline">{escape(card["row"]["name"])} {float(card["row"]["score"]):g}</a>'
             for i, card in members
         )
         directory.append(f'<p style="margin:5px 0;font-size:15px;line-height:1.8"><strong>{title} {len(members)} 只</strong>　{names}</p>')
@@ -203,7 +200,7 @@ def render_html(snapshot, cards, report_day: date, minimum=DEFAULT_EMAIL_MIN_SCO
         groups.extend(_stock_card(card, i) for i, card in members)
 
     if delayed:
-        summary = "当天行情与快照尚未齐全，本次仅发送数据延迟通知。"
+        summary = escape(delay_summary(report_day, missing))
     elif not cards:
         summary = "本期没有符合评分门槛的候选。"
     else:
@@ -217,12 +214,16 @@ def render_html(snapshot, cards, report_day: date, minimum=DEFAULT_EMAIL_MIN_SCO
 <tr><td bgcolor="#183d33" style="padding:16px 18px;color:#ffffff">
 <p style="margin:0 0 6px;color:#d8e9df;font-size:14px;line-height:1.5">Alpha Finance Radar · {alert}</p>
 <h1 style="margin:0;font-size:26px;line-height:1.35">盘后选股简报</h1>
-<p style="margin:8px 0 0;color:#eef4f0;font-size:15px;line-height:1.6">{report_day}　·　评分 ≥ {minimum:g} 分</p></td></tr>
+<p style="margin:8px 0 0;color:#eef4f0;font-size:15px;line-height:1.6">{report_day}　·　盘后评分 ≥ {minimum:g}/100</p></td></tr>
 <tr><td id="directory" bgcolor="#e4ece6" style="padding:10px 16px;color:#213c32;font-size:16px;line-height:1.65">
 <p style="margin:0;color:#496056;font-size:14px;line-height:1.6">数据截至 {escape(cutoff)}（上海时间）</p>
 {summary}</td></tr>
 <tr><td>{"".join(groups)}</td></tr>
 </table><!--[if mso]></td></tr></table><![endif]--></td></tr></table></body></html>'''
+
+
+def delay_summary(day, missing):
+    return f"{day} 15:00 尚待核验：{'、'.join(missing) or '收盘行情与正式快照'}。本期仅发送数据延迟通知。"
 
 
 def export_csv(rows):

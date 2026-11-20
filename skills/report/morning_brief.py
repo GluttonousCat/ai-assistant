@@ -158,7 +158,8 @@ def _edition_report(row):
     version = saved_analysis_version(analysis)
     processing = row.get("analysis_status")
     extraction = row.get("extraction_status")
-    if processing == "done":
+    title_only = "content_text" in row and not (row.get("content_text") or "").strip() and not row.get("file_path")
+    if processing == "done" and extraction != "pending_ocr" and not title_only:
         try:
             claims = _report_claims(row, analysis, material)
         except OSError as exc:
@@ -166,10 +167,12 @@ def _edition_report(row):
     if claims:
         status = "verified" if claims[0]["statement"] else "excerpt"
         reason = ""
-    elif processing == "failed" or extraction == "failed":
-        status, reason = "unavailable", "解析失败"
     elif extraction == "pending_ocr":
         status, reason = "pending", "待识别扫描件"
+    elif title_only:
+        status, reason = "unavailable", "仅有标题，暂无正文"
+    elif processing == "failed" or extraction == "failed":
+        status, reason = "unavailable", "解析失败"
     elif processing != "done":
         status, reason = "pending", "待完成解析"
     elif version < 4:

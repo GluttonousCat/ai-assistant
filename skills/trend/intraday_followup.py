@@ -10,6 +10,13 @@ def _stamp(value):
     return str(value).replace("T", " ")[:19]
 
 
+def same_intraday_source(first, second):
+    return (bool(second.get("source_snapshot_run_id") and second.get("strategy_version") and second.get("daily_as_of"))
+            and isinstance(second.get("config"), dict)
+            and all(first.get(key) == second[key] for key in
+                    ("source_snapshot_run_id", "strategy_version", "config", "daily_as_of")))
+
+
 def _status(report, candidates, code):
     if code in candidates:
         return "candidate"
@@ -90,7 +97,8 @@ def build_followup(report):
     previous_day = max((day for day in calendar if day < cutoff[:10]), default=None)
     compare_at = prior_cutoff or (f"{previous_day} 15:00:00" if previous_day else None)
     prior = intraday_report(compare_at[:10] + "_" + compare_at[11:16].replace(":", "")) if compare_at else None
-    if prior and (_stamp(prior["as_of"]) != compare_at or prior.get("config") != report.get("config")
+    if prior and (_stamp(prior["as_of"]) != compare_at or prior_cutoff and not same_intraday_source(prior, report)
+                  or prior.get("config") != report.get("config")
                   or prior.get("strategy_version") != report.get("strategy_version")):
         prior = None
     previous = {row["ts_code"]: row for row in (prior or {}).get("data", [])}

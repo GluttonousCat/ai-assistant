@@ -19,7 +19,7 @@ def delivery(monkeypatch, tmp_path):
                     p: {"as_of": "2026-11-16 15:00:00"} for p in ("1D", "60F")}},
                 "data": [row("600000.SH")]}
     monkeypatch.setattr(job, "_root", lambda: tmp_path)
-    monkeypatch.setattr(job, "options", lambda: ("reader@example.com", 60., True))
+    monkeypatch.setattr(job, "options", lambda **kw: ("preview@example.invalid" if kw.get("preview") else "reader@example.com", 60., True))
     monkeypatch.setattr(job.SmtpSettings, "load", lambda: SmtpSettings("smtp.example.com", 465, "sender@example.com", "secret", "sender@example.com"))
     monkeypatch.setattr(job, "load_dashboard", lambda *a, **kw: snapshot)
     monkeypatch.setattr(job, "market_state", lambda: {"status": "complete", "target": "2026-11-16", "snapshot": {"run_id": "run-a"}})
@@ -214,6 +214,38 @@ def test_deadline_notice_is_not_a_stale_recommendation(delivery, monkeypatch):
     assert result["status"] == "sent" and result["delay_notice"] and result["count"] == 0
     assert not any(p.get_content_type() == "image/png" for p in calls[0].walk())
     assert "行情更新延迟" in str(calls[0]["Subject"])
+    snapshot["as_of"] = "2026-11-16 15:00:00"
+    assert job.deliver_once(datetime(2026, 11, 16, 20, 15))["already_processed"]
+    assert len(calls) == 1
+
+
+def test_unreachable_warehouse_at_deadline_sends_dated_notice(delivery, monkeypatch):
+    def unavailable():
+        raise OSError("private connection details")
+
+    monkeypatch.setattr(job, "load_dashboard", unavailable)
+    calls = []
+    monkeypatch.setattr(job, "send", lambda msg, settings: calls.append(msg))
+    now = datetime(2026, 11, 16, 20)
+    assert job.deliver_once(now)["status"] == "waiting_data"
+    assert job.deliver_once(now, delay_notice=True)["status"] == "sent"
+    for content in ("plain", "html"):
+        body = calls[0].get_body((content,)).get_content()
+        assert "2026-11-16 15:00" in body and "核验失败" in body and "private" not in body
+
+
+def test_incomplete_stock_chart_waits_until_deadline(delivery, monkeypatch):
+    def partial(*args):
+        raise job.IncompleteChart("600000.SH 60F图表数据不完整")
+
+    monkeypatch.setattr(job, "stock_cards", partial)
+    calls = []
+    monkeypatch.setattr(job, "send", lambda msg, settings: calls.append(msg))
+    now = datetime(2026, 11, 16, 20)
+    assert job.deliver_once(now)["status"] == "waiting_data"
+    assert job.deliver_once(now, delay_notice=True)["count"] == 0
+    assert "600000.SH 60F" in calls[0].get_body(("plain",)).get_content()
+    assert not list(calls[0].iter_attachments())
 
 
 def test_preview_never_calls_smtp(delivery, monkeypatch):
@@ -221,6 +253,9 @@ def test_preview_never_calls_smtp(delivery, monkeypatch):
     result = job.preview()
     assert result["status"] == "preview" and result["sent"] is False
     assert result["count"] == 1
+    from pathlib import Path
+    msg = BytesParser(policy=policy.default).parsebytes(Path(result["eml"]).read_bytes())
+    assert msg["To"] == "preview@example.invalid" and "2026-11-16" in msg["Subject"]
 
 
 def test_permanent_server_rejection_stops_the_wait_cycle(delivery, monkeypatch):

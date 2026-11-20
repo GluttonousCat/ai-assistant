@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from datetime import datetime, time as day_time
+from datetime import date, datetime, time as day_time
 from email import policy
 from email.parser import BytesParser
 from hashlib import sha256
@@ -21,7 +21,10 @@ import time
 from core.config import get_config
 from core.local_state import file_lock, read_json, write_json
 from core.logger import get_logger
-from skills.trend.digest import DEFAULT_EMAIL_MIN_SCORE, export_csv, render_html, select_stocks, stock_cards
+from skills.trend.digest import (
+    DEFAULT_EMAIL_MIN_SCORE, IncompleteChart, delay_summary, export_csv, opportunity,
+    render_html, select_stocks, stock_cards,
+)
 from tools.kline.calendar import is_trading_day
 from tools.market.refresh_clock import SHANGHAI, market_time
 from tools.market.refresh_state import read_state as market_state
@@ -40,10 +43,10 @@ def minimum_score():
     return minimum
 
 
-def options():
+def options(*, preview=False):
     cfg = get_config()
     observations = str(cfg.env("MARKET_DIGEST_OBSERVATIONS", cfg.get("email_digest.observations", True))).lower() in ("true", "1", "yes")
-    recipient = address(cfg.env("MARKET_DIGEST_TO", ""))
+    recipient = "preview@example.invalid" if preview else address(cfg.env("MARKET_DIGEST_TO", ""))
     return recipient, minimum_score(), observations
 
 
@@ -59,17 +62,15 @@ def _profile(recipient, minimum, observations):
     return sha256(f"{recipient}|{minimum}|{observations}".encode()).hexdigest()[:16]
 
 
-def _delivery_folder(day_root, recipient, minimum, observations, delay_notice):
+def _delivery_folder(day_root, recipient, minimum, observations):
     """Reuse an existing frozen delivery, including receipts from before score changes."""
     canonical = day_root / sha256(recipient.encode()).hexdigest()[:16]
-    receipt = "delay.json" if delay_notice else "delivery.json"
-    if (canonical / receipt).exists():
-        return canonical
     legacy = day_root / _profile(recipient, minimum, observations)
-    if (legacy / receipt).exists():
-        return legacy
-    kind = "delay" if delay_notice else "report"
-    for state_path in sorted(day_root.glob(f"*/{receipt}")):
+    for folder in (canonical, legacy):
+        if any((folder / receipt).exists() for receipt in ("delivery.json", "delay.json")):
+            return folder
+    for state_path in sorted([*day_root.glob("*/delivery.json"), *day_root.glob("*/delay.json")]):
+        kind = "delay" if state_path.name == "delay.json" else "report"
         eml = state_path.parent / kind / "part-01.eml"
         if eml.is_file():
             headers = bytearray()
@@ -89,26 +90,32 @@ def _mail_file(folder, filename):
     return folder / filename
 
 
-def ready(snapshot, target, status, bounds):
+def missing_close_inputs(snapshot, target, status, bounds):
     target = target.isoformat()
     close = f"{target} 15:00:00"
     def stamp(value):
         return str(value or "").replace("T", " ")[:19]
-    return bool(snapshot and stamp(snapshot["as_of"]) == close
-                and all(stamp(snapshot["metadata"].get("timeframes", {}).get(t, {}).get("as_of")) == close
-                        for t in ("1D", "60F"))
-                and status.get("status") == "complete" and status.get("target") == target
-                and status.get("snapshot", {}).get("run_id") == snapshot["run_id"]
-                and stamp(bounds.get("bar_end")) >= close
-                and all(stamp(bounds.get(key))[:10] >= target for key in ("daily_end", "factor_date")))
+    frames = (snapshot or {}).get("metadata", {}).get("timeframes", {})
+    checks = {
+        "日 K": stamp(bounds.get("daily_end"))[:10] >= target and stamp(frames.get("1D", {}).get("as_of")) == close,
+        "60F": stamp(bounds.get("bar_end")) >= close and stamp(frames.get("60F", {}).get("as_of")) == close,
+        "复权因子": stamp(bounds.get("factor_date"))[:10] >= target,
+        "正式看板快照": snapshot and stamp(snapshot["as_of"]) == close and status.get("status") == "complete"
+                      and status.get("target") == target and (status.get("snapshot") or {}).get("run_id") == snapshot["run_id"],
+    }
+    return [label for label, present in checks.items() if not present]
+
+
+def ready(snapshot, target, status, bounds):
+    return not missing_close_inputs(snapshot, target, status, bounds)
 
 
 class DigestTooLarge(ValueError):
     """Do not turn one daily digest into several messages or omit candidates."""
 
 
-def _message(snapshot, cards, images, report_day, minimum, recipient, sender, *, preview=False, delayed=False, observations=True, test=False):
-    html = render_html(snapshot, cards, report_day, minimum, preview=preview, delayed=delayed, test=test)
+def _message(snapshot, cards, images, report_day, minimum, recipient, sender, *, preview=False, delayed=False, observations=True, test=False, missing=()):
+    html = render_html(snapshot, cards, report_day, minimum, preview=preview, delayed=delayed, test=test, missing=missing)
     profile = _profile(recipient, minimum, observations)
     kind = "test" if test else "delay" if delayed else "digest"
     run = snapshot["run_id"] if snapshot else "none"
@@ -116,24 +123,37 @@ def _message(snapshot, cards, images, report_day, minimum, recipient, sender, *,
     subject = ("[测试] " if test else "[预览] " if preview else "") + f"Alpha Finance Radar | {report_day} | "
     subject += "行情更新延迟" if delayed else f"盘后 · ≥{minimum:g}分候选 {len(cards)}只"
     text = f"{subject}\n数据截止: {snapshot['as_of'] if snapshot else '暂无'}（上海时间）\n"
-    text += "正文按入场和观察分组，每只标的在点评后附日 K 与 60F 图。\n"
+    if delayed:
+        text += delay_summary(report_day, missing) + "\n"
+    elif not cards:
+        text += "本期没有符合评分门槛的候选。\n"
+    else:
+        text += f"盘后评分 ≥ {minimum:g}/100。\n"
+    last_group = None
     for card in cards:
         row = card["row"]
-        text += f"\n{row['ts_code']} {row['name']} {row['score']}分 · {row['state']}\n"
+        group = "已满足入场条件" if row.get("eligible") else "观察候选"
+        if group != last_group:
+            text += f"\n{group}\n"
+            last_group = group
+        text += (f"\n{row['name']} {row['ts_code']} · {row.get('board') or '板别待核验'} · "
+                 f"申万二级 {card.get('industry_l2') or '待核验'} · {row['score']}/100 · {opportunity(row)[0]} · {row['state']}\n")
         text += "\n".join(f"{title}　{content}" for title, content in card["notes"].items()) + "\n"
     msg = message(sender, recipient, subject, text, html, images,
                   message_id, csv=export_csv([c["row"] for c in cards]) if not delayed else None)
     payload = msg.as_bytes(policy=policy.SMTP)
     if len(payload) > MAX_MESSAGE_BYTES:
-        raise DigestTooLarge("整封日报超过8MiB上限，未拆分、未发送，请检查预览")
+        image_bytes = sum(map(len, images.values()))
+        raise DigestTooLarge(f"整封日报超过8MiB上限，未拆分、未发送。EML {len(payload)} 字节，"
+                             f"含 {len(images)} 张原始 PNG 共 {image_bytes} 字节，HTML {len(html.encode('utf-8'))} 字节")
     return html, payload, message_id
 
 
-def _prepare(folder, snapshot, cards, report_day, minimum, recipient, sender, preview=False, delayed=False, observations=True, test=False):
+def _prepare(folder, snapshot, cards, report_day, minimum, recipient, sender, preview=False, delayed=False, observations=True, test=False, missing=()):
     images = {chart["cid"]: chart["png"] for card in cards for chart in card["charts"].values()}
     html, payload, message_id = _message(
         snapshot, cards, images, report_day, minimum, recipient, sender,
-        preview=preview, delayed=delayed, observations=observations, test=test,
+        preview=preview, delayed=delayed, observations=observations, test=test, missing=missing,
     )
     return write_prepared(folder, html, payload, message_id, images)
 
@@ -152,17 +172,18 @@ def write_prepared(folder, html, payload, message_id, images):
 
 
 def preview():
-    recipient, minimum, observations = options()
+    recipient, minimum, observations = options(preview=True)
     snapshot = load_dashboard()
     if not snapshot:
         raise ValueError("尚无已发布快照")
     folder = _root() / "preview" / snapshot["run_id"]
     rows = select_stocks(snapshot, minimum, observations)
     cards = stock_cards(snapshot, rows)
-    files = _prepare(folder, snapshot, cards, datetime.now(SHANGHAI).date(), minimum, recipient,
+    files = _prepare(folder, snapshot, cards, date.fromisoformat(str(snapshot["as_of"])[:10]), minimum, recipient,
                      "radar@example.invalid", preview=True, observations=observations)
     result = {"status": "preview", "sent": False, "count": len(rows), "as_of": snapshot["as_of"],
-              "snapshot_run_id": snapshot["run_id"], "parts": len(files), "html": str(folder / "part-01.html")}
+              "snapshot_run_id": snapshot["run_id"], "parts": len(files), "html": str(folder / "part-01.html"),
+              "eml": str(folder / "part-01.eml")}
     write_json(folder / "manifest.json", result)
     return result
 
@@ -182,41 +203,66 @@ def deliver_once(now=None, *, delay_notice=False, test=False, retry_uncertain_te
         return {"status": "blocked", "reason": str(error)}
     report_day = now.date()
     day_root = (_root() / "test" if test else _root()) / str(report_day)
-    root = _delivery_folder(day_root, recipient, minimum, observations, delay_notice)
+    root = _delivery_folder(day_root, recipient, minimum, observations)
 
     def prepare(state, folder):
-        snapshot = load_dashboard(state["snapshot_run_id"]) if state.get("snapshot_run_id") else load_dashboard()
+        snapshot = None
         # Explicit tests use the latest published snapshot at any hour; its
         # actual cutoff is displayed. Per-stock chart validation still runs.
-        complete = bool(snapshot) if test else ready(snapshot, report_day, market_state(), scan_cutoffs(now.replace(tzinfo=None)))
-        if not complete and not delay_notice:
-            return {"status": "waiting_data", "target": str(report_day), "as_of": snapshot.get("as_of") if snapshot else None}
-        if complete and delay_notice:
-            return {"status": "retry", "reason": "数据刚完成，请发送正式日报"}
-        rows = [] if delay_notice else select_stocks(snapshot, minimum, observations)
-        cards = [] if delay_notice else stock_cards(snapshot, rows)
+        try:
+            snapshot = load_dashboard(state["snapshot_run_id"]) if state.get("snapshot_run_id") else load_dashboard()
+            missing = [] if test else missing_close_inputs(snapshot, report_day, market_state(), scan_cutoffs(now.replace(tzinfo=None)))
+        except Exception as error:
+            if test:
+                raise
+            logger.warning("盘后数据核验失败: %s", type(error).__name__)
+            missing = ["收盘数据与正式快照（核验失败）"]
+        rows, cards = [], []
+        if snapshot and not missing:
+            rows = select_stocks(snapshot, minimum, observations)
+            try:
+                cards = stock_cards(snapshot, rows)
+            except IncompleteChart as error:
+                if test:
+                    raise
+                missing = [str(error)]
+        if (not snapshot or missing) and not delay_notice:
+            return {"status": "waiting_data", "target": str(report_day), "as_of": snapshot.get("as_of") if snapshot else None,
+                    "missing": missing}
+        if not missing and snapshot and delay_notice:
+            return {"status": "retry", "data_ready": True, "reason": "数据刚完成，请发送正式日报"}
         try:
             parts = _prepare(folder, snapshot, cards, report_day,
-                             minimum, recipient, settings.sender, delayed=delay_notice, observations=observations, test=test)
-        except DigestTooLarge:
-            return {"status": "blocked", "reason": "整封日报超过8MiB上限，未拆分、未发送", "count": len(rows)}
+                             minimum, recipient, settings.sender, delayed=delay_notice, observations=observations, test=test,
+                             missing=missing)
+        except DigestTooLarge as error:
+            return {"status": "blocked", "reason": str(error), "count": len(rows)}
         return {"status": "prepared", "snapshot_run_id": snapshot["run_id"] if snapshot else None,
-                "as_of": snapshot["as_of"] if snapshot else None, "count": len(rows), "parts": parts}
+                "as_of": snapshot["as_of"] if snapshot else None, "count": len(cards), "parts": parts}
 
     return deliver_prepared(root, recipient, settings, prepare, delay_notice=delay_notice,
-                            test=test, retry_uncertain_test=retry_uncertain_test, now=now)
+                            test=test, retry_uncertain_test=retry_uncertain_test, now=now, close_edition=not test)
 
 
 def deliver_prepared(root, recipient, settings, prepare, *, delay_notice=False, test=False,
-                     retry_uncertain_test=False, now=None):
-    folder = root / ("delay" if delay_notice else "report")
+                     retry_uncertain_test=False, now=None, close_edition=False):
     with file_lock(root / "delivery.lock") as acquired:
         if not acquired:
             return {"status": "busy"}
+        # Resume the frozen edition even if data readiness changed overnight or during a restart.
+        if close_edition:
+            if (root / "delivery.json").exists():
+                delay_notice = False
+            elif (root / "delay.json").exists():
+                delay_notice = True
+        folder = root / ("delay" if delay_notice else "report")
         state_path = root / ("delay.json" if delay_notice else "delivery.json")
         state = read_json(state_path, strict=True)
         if state.get("status") == "sent":
-            return {"status": state["status"], "already_processed": True, "count": state.get("count")}
+            result = {"status": state["status"], "already_processed": True, "count": state.get("count")}
+            if delay_notice:
+                result["delay_notice"] = True
+            return result
         # A crash after SMTP acceptance may leave 'sending'; do not risk a duplicate.
         uncertain = state.get("status") == "uncertain" or any(
             p.get("status") in ("sending", "uncertain") for p in state.get("parts", []))
@@ -324,6 +370,8 @@ def _main():
             if datetime.now(SHANGHAI) >= deadline:
                 if result["status"] == "waiting_data":
                     result = deliver_once(delay_notice=True)
+                    if result.get("data_ready"):
+                        result = deliver_once()
                 break
             # Bounded sleeps keep shutdown responsive; no HTTP thread is held.
             remaining = min(600, (deadline-datetime.now(SHANGHAI)).total_seconds())
@@ -338,6 +386,9 @@ def _main():
 def main():
     try:
         return _main()
+    except DigestTooLarge as error:
+        print(json.dumps({"status": "blocked", "reason": str(error)}, ensure_ascii=False))
+        return 2
     except Exception as error:
         logger.error("趋势邮件任务失败: %s", type(error).__name__)
         print(json.dumps({"status": "error", "error_type": type(error).__name__}))

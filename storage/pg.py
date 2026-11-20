@@ -109,12 +109,10 @@ class PgPool:
                     **_CONN_KW,
                     **cfg,
                 )
-                logger.info(
-                    f"PG 连接池已初始化: {cfg['user']}@{cfg['host']}:{cfg['port']}/{cfg['database']}"
-                )
+                logger.info("PG 连接池已初始化")
             except Exception as e:
                 cls._pool = None
-                logger.error(f"PG 连接池初始化失败: {e}")
+                logger.error("PG 连接池初始化失败: %s", type(e).__name__)
                 raise
 
     @classmethod
@@ -136,7 +134,7 @@ class PgPool:
                 # Rebuild only on connection-level failure (serialized under lock to
                 # avoid duplicate rebuilds across threads; init has its own lock so it
                 # must be called outside)
-                logger.warning(f"获取 PG 连接失败, 尝试重建连接池: {e}")
+                logger.warning("获取 PG 连接失败，尝试重建连接池: %s", type(e).__name__)
                 with cls._lock:
                     cls._close_locked()
                 cls.init()
@@ -212,18 +210,17 @@ class PgClient:
             if exc_type is not None:
                 # Connection-level errors (network drop/server disconnect) need no
                 # rollback; mark the connection as broken
-                msg = str(exc_val) if exc_val else ""
                 if isinstance(exc_val, (psycopg2.InterfaceError, psycopg2.OperationalError)) or self.conn.closed:
                     conn_broken = True
-                    logger.error(f"PG 连接级错误: {msg[:120]}")
+                    logger.error("PG 连接级错误: %s", exc_type.__name__)
                 else:
                     self.conn.rollback()
-                    logger.error(f"PG 执行出错, 已回滚: {exc_val}")
+                    logger.error("PG 执行出错，已回滚: %s", exc_type.__name__)
             else:
                 self.conn.commit()
         except Exception as e:
             conn_broken = True
-            logger.warning(f"PG 提交/回滚失败 (连接可能已断): {e}")
+            logger.warning("PG 提交/回滚失败: %s", type(e).__name__)
             # A failed commit is a failed write. Never report success to callers;
             # preserve the original body exception if rollback also failed.
             if exc_type is None:

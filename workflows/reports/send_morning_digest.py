@@ -16,7 +16,7 @@ from skills.report.morning_brief import MORNING_CUTOFF as SEND_TIME, load_brief_
 from skills.report.morning_mail import needs_attachment, render_morning_mail
 from tools.market.refresh_clock import SHANGHAI, market_time
 from tools.notifications.email import MailNotConfigured, SmtpSettings, address, message
-from workflows.market.send_close_digest import MAX_MESSAGE_BYTES, deliver_prepared, write_prepared
+from workflows.market.send_close_digest import MAX_MESSAGE_BYTES, DigestTooLarge, deliver_prepared, write_prepared
 
 logger = get_logger(__name__)
 RETRY_SECONDS = 600
@@ -46,7 +46,8 @@ def _prepare_edition(day, folder, sender, recipient, *, preview_at=None, sample=
                            filename=f"研报观点与原文-{day}.txt")
     payload = msg.as_bytes(policy=policy.SMTP)
     if len(payload) > MAX_MESSAGE_BYTES:
-        raise ValueError("研报早报超过单封邮件大小上限")
+        raise DigestTooLarge(f"早报超过8MiB。本期 {brief['total_count']} 篇，EML {len(payload)} 字节，"
+                             f"HTML {len(html.encode('utf-8'))} 字节，完整文本 {len(text.encode('utf-8'))} 字节")
     parts = write_prepared(folder, html, payload, message_id, {})
     return {"status": "prepared", "prepared_at": market_time().isoformat(), "as_of": brief["window_end"].isoformat(),
             "window_start": brief["window_start"].isoformat(), "count": brief["total_count"], "parts": parts}
@@ -95,6 +96,8 @@ def deliver_once(now=None, *, issue_date=None, sample=False):
 
     try:
         return deliver_prepared(folder, recipient, settings, prepare, now=now, test=sample)
+    except DigestTooLarge as exc:
+        return {"status": "blocked", "reason": str(exc)}
     except (ValueError, KeyError, TypeError) as exc:
         return {"status": "blocked", "error_type": type(exc).__name__, "reason": "早报内容或本地发送记录无效"}
 
@@ -140,6 +143,8 @@ def main():
     except Exception as exc:
         logger.error("研报早报任务失败: %s", type(exc).__name__)
         result = {"status": "error", "error_type": type(exc).__name__}
+        if isinstance(exc, DigestTooLarge):
+            result.update(status="blocked", reason=str(exc))
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["status"] in ("sent", "preview", "not_due", "disabled") else 2
 

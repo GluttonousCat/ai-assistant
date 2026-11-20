@@ -62,6 +62,8 @@ def _translation_label(report):
 
 
 def _report_text(report):
+    if not report["claims"]:
+        return report["title"] + "\n" + _status(report)
     lines = [report["title"], f'{_identity(report)}  |  研报 #{report["report_id"]}  |  {_status(report)}']
     for claim in report["claims"]:
         lines.extend(["", _label(claim)])
@@ -99,8 +101,9 @@ def _report_html(report):
 
 
 def _contents_html(report):
-    labels = [f'#{report["report_id"]}', _identity(report)]
+    labels = []
     if report["claims"]:
+        labels.extend([f'#{report["report_id"]}', _identity(report)])
         labels.append("、".join(dict.fromkeys(claim["speaker"] for claim in report["claims"])))
     labels.append(_status(report))
     return f'''<tr><td class="pad" style="padding:10px 36px 12px;border-bottom:1px solid #e3e7dd">
@@ -138,8 +141,10 @@ def render_morning_mail(brief):
     plain = [f"研报观点速报　{date_label}", "统计时段　" + window, summary]
     if preview_label:
         plain.insert(1, preview_label)
-    if total:
-        plain.extend(_report_text(r) for r in reports)
+    for title, rows in (("观点摘读", featured), ("入库目录", contents)):
+        if rows:
+            plain.append(title)
+            plain.extend(_report_text(r) for r in rows)
     text = "\n\n".join(plain) + "\n"
 
     body = []
@@ -160,16 +165,6 @@ def render_morning_mail(brief):
         body.append(f'''<tr><td class="pad" style="padding:16px 36px;background-color:#eef2e9">
 <p style="margin:0;color:#355543;font-size:14px;line-height:1.7">本期 {total} 篇的完整清单、收录观点和原文见随信的文本附件。</p></td></tr>''')
 
-    stat_html = ""
-    if total:
-        stats = [(total, "本期入库"), (readable, "含原文摘录"), (total - readable, "待核对原文")]
-        cells = "".join(f'''<td width="33%" valign="top" style="padding:0 5px 0 0">
-<p style="margin:0;font-size:12px;line-height:1.55;color:#526454">{label}</p>
-<p style="margin:3px 0 0;color:#203d30;font-family:{_SERIF};font-size:27px;line-height:1.15">{count}
-<span style="font:12px {_SANS};color:#526454">篇</span></p></td>''' for count, label in stats)
-        stat_html = f'''<tr><td class="pad" bgcolor="#eef1e7" style="padding:14px 36px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>{cells}</tr></table></td></tr>'''
-
     preview_html = (f'<p style="margin:8px 0 0;color:#f2dfa9;font-size:13px;line-height:1.65">{preview_label}</p>'
                     if preview_label else "")
     html = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -187,7 +182,8 @@ def render_morning_mail(brief):
 <td class="brand" style="padding-bottom:12px;color:#efe6c7;font-family:Georgia,serif;font-weight:bold;font-size:11px;line-height:1.65;letter-spacing:1.7px">ALPHA FINANCE RADAR</td>
 <td align="right" style="padding-bottom:12px;color:#e9eadc;font-size:12px;line-height:1.65">{date_label}</td></tr></table>
 <h1 class="mast" style="margin:0;padding:16px 0 9px;border-top:1px solid #537063;color:#fff9eb;font-family:{_SERIF};font-size:40px;line-height:1.2">研报观点速报</h1>
-<p style="margin:0;color:#dfebde;font-size:13px;line-height:1.7">{window}</p>{preview_html}</td></tr>
-{stat_html}{"".join(body)}
+<p style="margin:0;color:#dfebde;font-size:13px;line-height:1.7">{window}</p>
+<p style="margin:6px 0 0;font-size:16px;line-height:1.6">{summary}</p>{preview_html}</td></tr>
+{"".join(body)}
 </table><!--[if mso]></td></tr></table><![endif]--></td></tr></table></body></html>'''
     return subject, text, html

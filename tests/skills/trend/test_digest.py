@@ -39,8 +39,8 @@ def test_html_groups_observations_and_entries_and_escapes_provider_text():
         for n, r in enumerate(rows)
     ]
     html = render_html({"as_of": "2026-11-13 15:00:00"}, cards, date(2026, 11, 15))
-    assert "入场候选 · 1只" in html and "观察候选 · 1只" in html
-    assert "≥ 72 分" in html
+    assert "已满足入场条件 · 1只" in html and "观察候选 · 1只" in html
+    assert "≥ 72/100" in html
     assert "休市日报" in html and "2026-11-13 15:00" in html
     assert '<img src=x onerror=' not in html and '&lt;img src=x' in html
     assert 'src="cid:stock-0-1D"' in html and 'src="cid:stock-0-60F"' in html
@@ -78,3 +78,26 @@ def test_empty_and_delayed_reports_never_insert_old_recommendations():
 def test_csv_quotes_formula_like_provider_fields():
     output = export_csv([row("600000.SH", name="=cmd()")])
     assert "'=cmd()" in output
+
+
+def test_email_chart_uses_dashboard_markers_for_older_and_current_snapshots():
+    from tools.market.chart_image import _signal_marker
+
+    assert _signal_marker({"swing_ignition": True}) == ("o", "#97948c")
+    assert _signal_marker({"first_watch": True}) == ("o", "#dfb671")
+    assert _signal_marker({"eligible": True, "family": "base_rebound"}) == ("s", "#c6a0f6")
+    assert _signal_marker({"resume_watch": True, "setup_phase": "pullback_resume"}) == ("o", "#80b8ff")
+
+
+def test_same_day_1400_chart_cannot_stand_in_for_close(monkeypatch):
+    import pytest
+    from skills.trend import digest
+
+    close = "2026-11-19 15:00:00"
+    snapshot = {"run_id": "frozen", "as_of": close, "metadata": {"start": "2026-01-01", "config": {}}}
+    monkeypatch.setattr(digest, "digest_stock_context", lambda *args: {})
+    monkeypatch.setattr(digest, "render_digest_chart", lambda *args, **kwargs: b"png")
+    monkeypatch.setattr(digest, "stock_detail", lambda *args: {
+        "price_basis": "forward_asof", "data": [{"bar_end": close if args[-1] == "1D" else "2026-11-19T14:00:00"}]})
+    with pytest.raises(ValueError, match="60F图表数据不完整"):
+        digest.stock_cards(snapshot, [row("A")])

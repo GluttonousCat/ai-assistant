@@ -96,3 +96,14 @@ def test_current_rating_alone_cannot_be_presented_as_a_rating_action():
             "analysis_version": 4, "material_type": "original", "evidence": [note]}})
         assert report["status"] == "excerpt"
         assert report["claims"][0]["quote"] == quote and not report["claims"][0]["statement"]
+
+
+def test_pending_ocr_and_title_only_override_an_old_completed_analysis(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("stale analysis used")
+
+    monkeypatch.setattr(brief, "_report_claims", unexpected)
+    row = {"report_id": 4, "analysis_status": "done", "content_text": ""}
+    for fields, reason in (({}, "仅有标题，暂无正文"), ({"extraction_status": "pending_ocr"}, "待识别扫描件")):
+        report = brief._edition_report({**row, **fields})
+        assert not report["claims"] and report["pending_reason"] == reason
