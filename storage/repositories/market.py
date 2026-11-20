@@ -157,8 +157,28 @@ def reference_gaps(codes, start, end, interval=60):
         )
 
 
-def listed_audit(codes, start, end, interval=60):
+def _read_intraday_gaps(pg, codes, start, end, interval):
     expected = INTRADAY_BARS_PER_DAY[interval]
+    return pg.fetch_all(
+        """SELECT d.ts_code,count(*) AS missing_days,
+        array_agg(d.trade_date ORDER BY d.trade_date) AS missing_dates FROM stock.daily d
+        LEFT JOIN (SELECT ts_code,bar_end::date AS day,count(*) AS n FROM stock.intraday_bar
+          WHERE source='akshare-sina' AND adjustment='none' AND interval_minutes=%s
+          AND ts_code=ANY(%s) AND bar_end>=%s::date AND bar_end<%s::date+1
+          GROUP BY ts_code,bar_end::date) b ON d.ts_code=b.ts_code AND d.trade_date=b.day
+        WHERE d.ts_code=ANY(%s) AND d.trade_date BETWEEN %s AND %s
+        AND d.vol>0 AND coalesce(b.n,0)<>%s GROUP BY d.ts_code ORDER BY d.ts_code""",
+        (interval, codes, start, end, codes, start, end, expected),
+    )
+
+
+def intraday_gaps_against_daily(codes, start, end, interval=60):
+    """Traded dates with a missing or incomplete set of native minute bars."""
+    with PgClient(read_only=True) as pg:
+        return _read_intraday_gaps(pg, codes, start, end, interval)
+
+
+def listed_audit(codes, start, end, interval=60):
     with PgClient(read_only=True) as pg:
         counts = pg.fetch_one(
             """SELECT count(*) AS rows,count(DISTINCT ts_code) AS stocks,
@@ -168,17 +188,7 @@ def listed_audit(codes, start, end, interval=60):
             AND bar_end>=%s::date AND bar_end<%s::date+1""",
             (codes, interval, start, end),
         )
-        gaps = pg.fetch_all(
-            """SELECT d.ts_code,count(*) AS missing_days,
-            array_agg(d.trade_date ORDER BY d.trade_date) AS missing_dates FROM stock.daily d
-            LEFT JOIN (SELECT ts_code,bar_end::date AS day,count(*) AS n FROM stock.intraday_bar
-              WHERE source='akshare-sina' AND adjustment='none' AND interval_minutes=%s
-              AND ts_code=ANY(%s) AND bar_end>=%s::date AND bar_end<%s::date+1
-              GROUP BY ts_code,bar_end::date) b ON d.ts_code=b.ts_code AND d.trade_date=b.day
-            WHERE d.ts_code=ANY(%s) AND d.trade_date BETWEEN %s AND %s
-            AND d.vol>0 AND coalesce(b.n,0)<>%s GROUP BY d.ts_code ORDER BY d.ts_code""",
-            (interval, codes, start, end, codes, start, end, expected),
-        )
+        gaps = _read_intraday_gaps(pg, codes, start, end, interval)
         grid = pg.fetch_one(
             """SELECT count(*) AS invalid FROM stock.intraday_bar
             WHERE ts_code=ANY(%s) AND source='akshare-sina' AND adjustment='none'

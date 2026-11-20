@@ -1,6 +1,6 @@
 """Acceptance audit for native 30F bars: coverage buckets, 60F merge check.
 
-Read-only: classification combines the frozen listing snapshot, the trading
+Read-only: classification combines the latest listing snapshot, the trading
 calendar, daily volume and Tushare suspensions. Empty provider responses are
 never counted as suspensions; unverifiable days stay visible as pending.
 """
@@ -10,7 +10,6 @@ import argparse
 from datetime import date, datetime
 import json
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from core.config import get_config
 from core.local_state import write_json
@@ -18,9 +17,9 @@ from core.logger import get_logger
 from storage.repositories import intraday_audit
 from storage.repositories.intraday_audit import day_histogram
 from storage.repositories.market import read_bars
+from tools.market.refresh_clock import SHANGHAI
 
 logger = get_logger(__name__)
-SHANGHAI = ZoneInfo("Asia/Shanghai")
 SAMPLE_CODES = ("002916.SZ", "002463.SZ", "002080.SZ")
 
 
@@ -53,20 +52,16 @@ def _classify_suspensions(details: list[dict]) -> dict:
 
 
 def coverage(start: str, end: str) -> dict:
-    summary = intraday_audit.interval_coverage_summary(30, start, end)
-    buckets = {}
-    for bucket in ("partial", "traded_zero_bars", "daily_row_missing"):
-        rows = intraday_audit.interval_coverage_details(30, start, end, bucket)
-        buckets[bucket] = rows
+    summary, buckets = intraday_audit.interval_coverage_report(30, start, end)
+    for bucket, rows in buckets.items():
         logger.info("覆盖审计 %s: %s", bucket, len(rows))
-    report = {
+    return {
         "start": start, "end": end, "summary": summary,
         "partial_detail": buckets["partial"],
         "traded_zero_bars_detail": buckets["traded_zero_bars"],
         "daily_row_missing_detail": buckets["daily_row_missing"],
         "daily_row_missing_classification": _classify_suspensions(buckets["daily_row_missing"]),
     }
-    return report
 
 
 def samples(codes: list[str], start: str, end: str) -> dict:
@@ -90,7 +85,6 @@ def main() -> int:
     parser.add_argument("--sample-end", default=None)
     parser.add_argument("--skip-reconcile", action="store_true")
     args = parser.parse_args()
-    get_config()
     root = Path(get_config().root_dir) / "output" / "market" / "intraday_30f"
     run_id = datetime.now(SHANGHAI).strftime("%Y%m%dT%H%M%S")
 

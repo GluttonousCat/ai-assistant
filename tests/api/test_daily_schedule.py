@@ -1,8 +1,8 @@
-from datetime import datetime, date, timezone
+from datetime import datetime, date, timedelta, timezone
 import asyncio
 import pytest
 from jobs import scheduler
-from tools.market import sync_index
+from tools.market import refresh_clock, sync_index
 
 
 @pytest.fixture(autouse=True)
@@ -134,7 +134,9 @@ def test_retry_is_bounded_and_success_clears_it():
 
 @pytest.mark.parametrize("failed", ["index_daily", "intraday_30f"])
 def test_market_stage_failure_preserves_sibling_result_and_schedules_retry(monkeypatch, failed):
-    target = date(2026, 11, 19)
+    now = datetime(2026, 11, 19, 17, 5, tzinfo=refresh_clock.SHANGHAI)
+    target = now.date()
+    monkeypatch.setattr(refresh_clock, "market_now", lambda: now)
     calls = []
 
     def run(name, day):
@@ -152,7 +154,8 @@ def test_market_stage_failure_preserves_sibling_result_and_schedules_retry(monke
     assert result[failed] == {"status": "error", "error_type": "TimeoutError"}
     sibling = "index_daily" if failed == "intraday_30f" else "intraday_30f"
     assert result[sibling] == {"status": "complete"}
-    assert job._retry_target == target and job._retry_at is not None
+    assert job._retry_target == target
+    assert job._retry_at == now + timedelta(minutes=30)
 
 
 def test_manual_trigger_queues_instead_of_waiting_for_provider_io():

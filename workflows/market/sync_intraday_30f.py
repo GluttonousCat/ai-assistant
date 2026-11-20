@@ -3,7 +3,7 @@
 Shares the Sina transport and per-symbol short-transaction pattern with the
 60F pipeline. Checkpoints are only marked ok after an in-transaction per-day
 audit against stock.daily; a non-empty provider response alone is never
-success. 30F failures never block the daily/60F refresh or the digests.
+success. The scheduler runs this stage after the daily and 60F refreshes.
 """
 from __future__ import annotations
 
@@ -62,18 +62,23 @@ def _codes_for(members, end: date) -> list[str]:
     )
 
 
-def pending_for_incremental(codes, start: date, end: date) -> tuple[list[str], dict]:
-    """Resume from actual per-day gaps, never a market-wide watermark."""
-    audit = store.listed_audit(codes, start.isoformat(), end.isoformat(), interval=INTERVAL)
-    pending = [row["ts_code"] for row in audit["gaps_against_daily"]]
+def _pending_codes(codes, end: date, gaps) -> list[str]:
+    pending = [row["ts_code"] for row in gaps]
     if (store.latest_daily_date() or date(2000, 1, 1)) < end:
         # Daily reference for the target day is not loaded yet (pre-17:00 run):
         # fall back to actual bar staleness so a post-close manual run still
         # fetches today instead of silently skipping it.
         last_days = store.interval_last_days(INTERVAL)
-        pending += [c for c in codes if str(last_days.get(c, "")) < end.isoformat()]
+        target = end.isoformat()
+        pending += [c for c in codes if str(last_days.get(c, "")) < target]
         pending = sorted(set(pending))
-    return pending, audit
+    return pending
+
+
+def pending_for_incremental(codes, start: date, end: date) -> tuple[list[str], dict]:
+    """Return the pending symbols and the complete preflight audit."""
+    audit = store.listed_audit(codes, start.isoformat(), end.isoformat(), interval=INTERVAL)
+    return _pending_codes(codes, end, audit["gaps_against_daily"]), audit
 
 
 def _write_state(**values) -> None:
@@ -95,10 +100,10 @@ def _fetch_pool(codes, start: str, end: str, workers: int, pace: float, ledger: 
     failures = []
     imported = 0
     with ledger.open("w", encoding="utf-8") as stream, ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {
-            pool.submit(sync_one, code, start, end, pace, INTERVAL, True): code
+        futures = [
+            pool.submit(sync_one, code, start, end, pace, INTERVAL, True)
             for code in codes
-        }
+        ]
         for n, future in enumerate(as_completed(futures), 1):
             result = future.result()
             stream.write(json.dumps(result, ensure_ascii=False, default=str) + "\n")
@@ -122,19 +127,19 @@ def run_incremental(target: date, *, workers: int = 4, pace: float = .3) -> dict
     """Post-close gap repair over a five-trading-day overlap window."""
     get_config()
     ensure_intraday_schema()
-    start = overlap_start(target)
+    start = overlap_start(target).isoformat()
+    end = target.isoformat()
     codes = _codes_for(store.listed_universe(), target)
     with file_lock(_root() / "sync.lock") as acquired:
         if not acquired:
-            return {"status": "busy", "target": target.isoformat()}
-        _write_state(status="running", stage="gaps", target=target.isoformat(),
-                     start=start.isoformat())
-        pending, _ = pending_for_incremental(codes, start, target)
+            return {"status": "busy", "target": end}
+        _write_state(status="running", stage="gaps", target=end, start=start)
+        gaps = store.intraday_gaps_against_daily(codes, start, end, interval=INTERVAL)
+        pending = _pending_codes(codes, target, gaps)
         run_id = datetime.now(SHANGHAI).strftime("%Y%m%dT%H%M%S")
         ledger = _root() / f"{run_id}_incremental.jsonl"
-        failures, imported = _fetch_pool(
-            pending, start.isoformat(), target.isoformat(), workers, pace, ledger)
-        audit = _final_audit(codes, start.isoformat(), target.isoformat())
+        failures, imported = _fetch_pool(pending, start, end, workers, pace, ledger)
+        audit = _final_audit(codes, start, end)
         healthy = (
             not failures
             and not audit["gaps_against_daily"]
@@ -142,19 +147,19 @@ def run_incremental(target: date, *, workers: int = 4, pace: float = .3) -> dict
             and not audit["reference_gaps"]
         )
         status = "complete" if healthy else "error"
-        _write_state(status=status, stage="done", target=target.isoformat(),
-                     start=start.isoformat(), pending=len(pending),
+        _write_state(status=status, stage="done", target=end,
+                     start=start, pending=len(pending),
                      imported=imported, failures=len(failures),
-                     last_success=target.isoformat() if healthy else read_state().get("last_success"))
+                     last_success=end if healthy else read_state().get("last_success"))
         report = {
-            **audit, "target": target.isoformat(), "start": start.isoformat(),
+            **audit, "target": end, "start": start,
             "universe": len(codes), "pending": len(pending), "imported": imported,
             "failures": failures[:50], "ledger": str(ledger),
         }
         write_json(_root() / f"{target}_incremental_audit.json", report)
         logger.info("30F增量 %s: 待抓%s 失败%s 缺根%s", target, len(pending),
                     len(failures), len(audit["gaps_against_daily"]))
-        return {"status": status, "target": target.isoformat(), "universe": len(codes),
+        return {"status": status, "target": end, "universe": len(codes),
                 "pending": len(pending), "imported": imported,
                 "failures": len(failures), "missing": len(audit["gaps_against_daily"]),
                 "reference_gaps": len(audit["reference_gaps"]),
@@ -181,14 +186,13 @@ def main() -> int:
     end = datetime.strptime(args.end, "%Y-%m-%d").date()
     if start > end:
         parser.error("开始日期晚于结束日期")
-    get_config()
-    ensure_intraday_schema()
-
     if args.incremental:
         result = run_incremental(end, workers=args.workers, pace=args.pace)
         print(json.dumps(result, ensure_ascii=False, default=str))
         return 0 if result["status"] == "complete" else 1
 
+    get_config()
+    ensure_intraday_schema()
     universe = frozen_universe(refresh=args.refresh_universe)
     members = universe["members"]
     eligible_codes = _codes_for(members, end)

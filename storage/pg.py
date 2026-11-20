@@ -165,13 +165,16 @@ class PgPool:
 class PgClient:
     """PG single-ticket client (context manager)"""
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None, *, read_only: bool = False):
+    def __init__(self, config: Optional[Dict[str, Any]] = None, *,
+                 read_only: bool = False, read_snapshot: bool = False):
+        """Use read_snapshot for read-only queries that must see the same committed data."""
         # Auto-initialize the connection pool
         if PgPool._pool is None:
             PgPool.init(config)
         self.conn = None
         self.cur = None
-        self.read_only = read_only
+        self.read_only = read_only or read_snapshot
+        self.read_snapshot = read_snapshot
 
     def __enter__(self) -> "PgClient":
         self.conn = PgPool.get_conn()
@@ -196,7 +199,9 @@ class PgClient:
             if self.read_only:
                 # Transaction-local: pooled connections remain usable by writers
                 # after commit/rollback, unlike persistent session settings.
-                self.cur.execute("SET TRANSACTION READ ONLY")
+                mode = ("ISOLATION LEVEL REPEATABLE READ, READ ONLY" if self.read_snapshot
+                        else "READ ONLY")
+                self.cur.execute("SET TRANSACTION " + mode)
         except BaseException:
             # __exit__ is not called when __enter__ fails.
             PgPool.put_conn(self.conn, close=True)

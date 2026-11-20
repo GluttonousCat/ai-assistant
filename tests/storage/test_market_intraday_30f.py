@@ -1,10 +1,12 @@
 """Offline decision tests and DB roundtrips for the audited 30F checkpoint."""
 from datetime import date
+from contextlib import nullcontext
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
 
-from storage.repositories import market as store
+from storage.repositories import intraday_audit, market as store
 
 THIRTY = store.grid_times(30)
 FAKE = "999991.SZ"
@@ -86,6 +88,27 @@ def test_audit_frame_counts_missing_amounts():
     status, _, meta = store.audit_intraday_frame(frame, [date(2026, 1, 5)], 30)
     assert status == "ok"
     assert meta["amount_null"] == 1
+
+
+@pytest.mark.parametrize("sample_codes", [None, ["B"]])
+def test_merge_detail_only_reads_symbols_with_sample_rows(monkeypatch, sample_codes):
+    pg = Mock()
+    pg.fetch_one.return_value = {"comparable": 10, "sample_codes": sample_codes}
+    pg.fetch_all.return_value = [{"m_code": "B"}]
+    client = Mock(return_value=nullcontext(pg))
+    monkeypatch.setattr(intraday_audit, "PgClient", client)
+
+    result = intraday_audit.compare_30f_merge_60f("2026-01-05", "2026-01-07", ["A", "B"])
+    assert result == {"summary": {"comparable": 10},
+                      "samples": [{"m_code": "B"}] if sample_codes else []}
+    client.assert_called_once_with(read_snapshot=True)
+    pg.fetch_one.assert_called_once()
+    assert pg.fetch_one.call_args.args[1]["codes"] == ["A", "B"]
+    if sample_codes:
+        pg.fetch_all.assert_called_once()
+        assert pg.fetch_all.call_args.args[1]["codes"] == sample_codes
+    else:
+        pg.fetch_all.assert_not_called()
 
 
 @pytest.fixture()

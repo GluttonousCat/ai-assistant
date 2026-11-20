@@ -97,12 +97,17 @@ def test_enter_failure_discards_connection(client):
     returned.assert_called_once_with(connection, close=True)
 
 
-def test_generated_sql_runs_in_read_only_transaction(client):
-    pg, connection, _ = client
-    pg.read_only = True
-    with pg:
+@pytest.mark.parametrize(("options", "mode"), [
+    ({"read_only": True}, "READ ONLY"),
+    ({"read_snapshot": True}, "ISOLATION LEVEL REPEATABLE READ, READ ONLY"),
+])
+def test_read_transactions_set_their_mode_once(client, options, mode):
+    _, connection, _ = client
+    business_cursor = MagicMock()
+    connection.cursor.side_effect = [MagicMock(), business_cursor]
+    with PgClient(**options):
         pass
-    connection.cursor.return_value.execute.assert_any_call("SET TRANSACTION READ ONLY")
+    business_cursor.execute.assert_called_once_with("SET TRANSACTION " + mode)
 
 
 @pytest.mark.parametrize(

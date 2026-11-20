@@ -60,46 +60,82 @@ WITH uni AS (
 )"""
 
 
+_COVERAGE_BUCKETS = ("partial", "traded_zero_bars", "daily_row_missing")
+_COVERAGE_CLASSIFICATION = """
+, classified AS (
+    SELECT pairs.*, CASE
+        WHEN vol > 0 AND n = %(expected)s THEN 'complete'
+        WHEN vol > 0 AND n BETWEEN 1 AND %(expected)s - 1 THEN 'partial'
+        WHEN vol > 0 AND n = 0 THEN 'traded_zero_bars'
+        WHEN daily_code IS NULL THEN 'daily_row_missing'
+        WHEN vol IS NULL THEN 'daily_null_volume'
+        WHEN vol = 0 THEN 'daily_zero_volume'
+    END AS bucket
+    FROM pairs
+)"""
+_COVERAGE_TOTALS = """
+SELECT count(*) AS expected_pairs, count(DISTINCT ts_code) AS universe_stocks,
+       count(*) FILTER (WHERE bucket = 'complete') AS complete,
+       count(*) FILTER (WHERE bucket = 'partial') AS partial,
+       count(*) FILTER (WHERE bucket = 'traded_zero_bars') AS traded_zero_bars,
+       count(*) FILTER (WHERE bucket = 'daily_row_missing') AS daily_row_missing,
+       count(*) FILTER (WHERE bucket = 'daily_null_volume') AS daily_null_volume,
+       count(*) FILTER (WHERE bucket = 'daily_zero_volume') AS daily_zero_volume,
+       sum(amount_null) AS amount_null_bars
+FROM classified"""
+
+
+def _coverage_params(interval, start, end):
+    return {"interval": interval, "start": start, "end": end,
+            "expected": INTRADAY_BARS_PER_DAY[interval]}
+
+
 def interval_coverage_summary(interval: int, start, end) -> dict:
     """Bucket every stock x trading-day pair against daily volume and listing."""
-    expected = INTRADAY_BARS_PER_DAY[interval]
+    params = _coverage_params(interval, start, end)
     with PgClient(read_only=True) as pg:
-        return pg.fetch_one(
-            _COVERAGE_CORE + """
-            SELECT count(*) AS expected_pairs,
-            count(DISTINCT ts_code) AS universe_stocks,
-            count(*) FILTER (WHERE vol > 0 AND n = %(expected)s) AS complete,
-            count(*) FILTER (WHERE vol > 0 AND n BETWEEN 1 AND %(less)s) AS partial,
-            count(*) FILTER (WHERE vol > 0 AND n = 0) AS traded_zero_bars,
-            count(*) FILTER (WHERE daily_code IS NULL) AS daily_row_missing,
-            count(*) FILTER (WHERE daily_code IS NOT NULL AND vol IS NULL) AS daily_null_volume,
-            count(*) FILTER (WHERE daily_code IS NOT NULL AND vol = 0) AS daily_zero_volume,
-            sum(amount_null) AS amount_null_bars
-            FROM pairs""",
-            {"start": start, "end": end, "interval": interval,
-             "expected": expected, "less": expected - 1},
-        )
+        return pg.fetch_one(_COVERAGE_CORE + _COVERAGE_CLASSIFICATION + _COVERAGE_TOTALS,
+                            params)
 
 
 def interval_coverage_details(interval: int, start, end, bucket: str, limit: int = 500) -> list:
     """Sample rows for one coverage bucket; used for suspension triage."""
-    conditions = {
-        "partial": "vol > 0 AND n BETWEEN 1 AND %(less)s",
-        "traded_zero_bars": "vol > 0 AND n = 0",
-        "daily_row_missing": "daily_code IS NULL",
-    }
-    if bucket not in conditions:
+    if bucket not in _COVERAGE_BUCKETS:
         raise ValueError("unknown coverage bucket")
-    expected = INTRADAY_BARS_PER_DAY[interval]
+    params = {**_coverage_params(interval, start, end), "bucket": bucket, "limit": limit}
     with PgClient(read_only=True) as pg:
         return pg.fetch_all(
-            _COVERAGE_CORE + f"""
-            SELECT ts_code,cal_date,n,vol FROM pairs
-            WHERE {conditions[bucket]}
+            _COVERAGE_CORE + _COVERAGE_CLASSIFICATION + """
+            SELECT ts_code,cal_date,n,vol FROM classified WHERE bucket = %(bucket)s
             ORDER BY ts_code,cal_date LIMIT %(limit)s""",
-            {"start": start, "end": end, "interval": interval,
-             "expected": expected, "less": expected - 1, "limit": limit},
+            params,
         )
+
+
+def interval_coverage_report(interval: int, start, end) -> tuple[dict, dict]:
+    """Read totals and up to 500 ordered rows per detail bucket from one snapshot."""
+    with PgClient(read_only=True) as pg:
+        rows = pg.fetch_all(
+            _COVERAGE_CORE + _COVERAGE_CLASSIFICATION + ", totals AS (" + _COVERAGE_TOTALS + """),
+            samples AS (
+                SELECT bucket, ts_code, cal_date, n, vol,
+                       row_number() OVER (PARTITION BY bucket ORDER BY ts_code,cal_date) AS rn
+                FROM classified WHERE bucket = ANY(%(buckets)s)
+            )
+            SELECT totals.*, s.bucket, s.ts_code, s.cal_date, s.n, s.vol
+            FROM totals LEFT JOIN samples s ON s.rn <= 500
+            ORDER BY s.bucket, s.ts_code, s.cal_date""",
+            {**_coverage_params(interval, start, end), "buckets": list(_COVERAGE_BUCKETS)},
+        )
+
+    # The left join always returns totals, even when every bucket is empty.
+    detail_fields = ("ts_code", "cal_date", "n", "vol")
+    totals = {k: v for k, v in rows[0].items() if k != "bucket" and k not in detail_fields}
+    buckets = {name: [] for name in _COVERAGE_BUCKETS}
+    for row in rows:
+        if row["bucket"] is not None:
+            buckets[row["bucket"]].append({key: row[key] for key in detail_fields})
+    return totals, buckets
 
 
 _MERGE_CORE = """
@@ -136,8 +172,11 @@ def compare_30f_merge_60f(start, end, codes=None, amount_tolerance: float = 0.01
     """Aggregate two 30F bars into one 60F bar and compare with native 60F."""
     mismatch = ("m_code IS NOT NULL AND g_code IS NOT NULL AND (m_open <> g_open "
                 "OR m_high <> g_high OR m_low <> g_low OR m_close <> g_close)")
+    amount_diff = "abs(coalesce(m_amount,0) - coalesce(g_amount,0))"
+    sample_filter = f"({mismatch}) OR m_volume <> g_volume OR {amount_diff} > %(amount_tolerance)s"
     params = {"start": start, "end": end, "codes": codes, "amount_tolerance": amount_tolerance}
-    with PgClient(read_only=True) as pg:
+    # The aggregate selects the symbols to sample; both reads need the same bars.
+    with PgClient(read_snapshot=True) as pg:
         summary = pg.fetch_one(
             _MERGE_CORE + f"""
             SELECT
@@ -145,26 +184,29 @@ def compare_30f_merge_60f(start, end, codes=None, amount_tolerance: float = 0.01
             count(*) FILTER (WHERE m_code IS NOT NULL AND g_code IS NOT NULL
                 AND m_open = g_open AND m_high = g_high AND m_low = g_low AND m_close = g_close
                 AND m_volume = g_volume
-                AND abs(coalesce(m_amount,0) - coalesce(g_amount,0)) <= %(amount_tolerance)s) AS consistent,
+                AND {amount_diff} <= %(amount_tolerance)s) AS consistent,
             count(*) FILTER (WHERE {mismatch}) AS price_mismatch,
             count(*) FILTER (WHERE m_code IS NOT NULL AND g_code IS NOT NULL AND m_volume <> g_volume
                 AND NOT ({mismatch})) AS volume_mismatch_only,
             count(*) FILTER (WHERE m_code IS NOT NULL AND g_code IS NOT NULL
-                AND abs(coalesce(m_amount,0) - coalesce(g_amount,0)) > %(amount_tolerance)s) AS amount_mismatch,
-            max(abs(coalesce(m_amount,0) - coalesce(g_amount,0)))
+                AND {amount_diff} > %(amount_tolerance)s) AS amount_mismatch,
+            max({amount_diff})
                 FILTER (WHERE m_code IS NOT NULL AND g_code IS NOT NULL) AS max_amount_diff,
             count(*) FILTER (WHERE m_code IS NOT NULL AND g_code IS NULL) AS merged_without_native,
-            count(*) FILTER (WHERE m_code IS NULL AND g_code IS NOT NULL) AS native_without_pair
+            count(*) FILTER (WHERE m_code IS NULL AND g_code IS NOT NULL) AS native_without_pair,
+            array_agg(DISTINCT coalesce(m_code,g_code)) FILTER (WHERE {sample_filter}) AS sample_codes
             FROM joined""",
             params,
         )
+        sample_codes = summary.pop("sample_codes")
+        if not sample_codes:
+            return {"summary": summary, "samples": []}
         samples = pg.fetch_all(
             _MERGE_CORE + f"""
             SELECT * FROM joined
-            WHERE ({mismatch} OR m_volume <> g_volume
-                   OR abs(coalesce(m_amount,0) - coalesce(g_amount,0)) > %(amount_tolerance)s)
+            WHERE {sample_filter}
             ORDER BY m_code,m_end LIMIT 20""",
-            params,
+            {**params, "codes": sample_codes},
         )
     return {"summary": summary, "samples": samples}
 
