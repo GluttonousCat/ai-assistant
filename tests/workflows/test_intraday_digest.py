@@ -1,4 +1,6 @@
 from datetime import date, datetime, timezone
+import csv
+from io import StringIO
 from types import SimpleNamespace
 
 from jobs import market_digest_scheduler, send_intraday_digest as midday, send_market_digest as delivery
@@ -92,3 +94,25 @@ def test_missing_morning_snapshot_at_deadline_sends_one_status_email(tmp_path, m
     assert result["status"] == "sent" and result["delay_notice"]
     assert midday.deliver_midday_once(now, deadline_notice=True)["already_processed"]
     assert len(sent) == 1 and "午间行情更新延迟" in str(sent[0]["Subject"])
+
+
+def test_busy_midday_keeps_latest_risk_and_new_names_visible_before_the_full_list():
+    base = {"state": "盘中观察", "previous_state": "日K入场候选", "last_seen": "2026-11-19",
+            "scan_verified": True, "support": 10, "close": 9.8, "change_pct": -2, "events": []}
+    older = [{**base, "ts_code": str(i), "name": f"旧股{i}"} for i in range(9)]
+    latest = {**base, "name": "乙<集团>", "ts_code": "Z", "events": ["跌破历史参考位"]}
+    report = {"as_of": "2026-11-20 11:30:00", "daily_as_of": "2026-11-19 15:00:00",
+              "opening_follow_up": [{**r, "events": ["退出盘中观察"]} for r in older],
+              "follow_up": [*older, latest], "data": [{"name": "甲股份", "ts_code": "X", "new_today": True,
+                                                       "score": 72, "state": "盘中观察"}]}
+    html, text, attachment, counts = midday.render(report)
+    assert counts == {"tracked": 10, "changes": 10, "new": 1}
+    assert "乙&lt;集团&gt;" in html and "乙<集团>" not in html
+    for part in (html, text):
+        assert part.index("新增观察　甲股份") < part.index("历史标的跟踪")
+        assert part.index("11:30 跌破历史参考位") < part.index("盘中新观察") < part.index("其余历史标的")
+        assert all(row["name"] in part for row in older)
+    assert html.count("<h3") == 4
+    rows = list(csv.DictReader(StringIO(attachment)))
+    assert len(rows) == 11 and rows[0]["代码"] == "Z" and rows[0]["较昨收涨跌幅(%)"] == "-2"
+    assert all(row["本期变化"] == "有变化" and row["原状态"] and row["备注"] for row in rows[:-1])

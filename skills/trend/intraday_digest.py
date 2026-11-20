@@ -2,40 +2,97 @@
 import csv
 from html import escape
 from io import StringIO
+import re
 
 from skills.trend import MIN_CANDIDATE_SCORE
 from skills.trend.digest import opportunity
 from skills.trend.intraday_followup import build_followup, new_observations, visible_followup
 
 
-def _tracking_line(row):
-    events = "、".join(row["events"]) or row["state"]
-    parts = [f"{row['name']} {row['ts_code']}", events, f"上次入选 {row['last_seen']}"]
-    if row.get("previous_state"):
-        parts[-1] += f" {row['previous_state']}"
-    if row.get("close") is not None:
-        parts.append(f"11:30 收盘 {row['close']:.2f}")
-    if row["change_pct"] is not None:
-        parts.append(f"较昨收 {row['change_pct']:+.2f}%")
+_FEATURED = 3
+
+
+def _tracking_item(row):
+    prices = []
+    close = row.get("close")
+    if close is not None:
+        prices.append(f"11:30 收盘 {close:.2f} 元")
     if row["support"] is not None:
         level = f"{row['support']:.4f}".rstrip("0").rstrip(".")
-        parts.append(f"历史参考位 {level}")
+        relation = ""
+        if close is not None:
+            relation = "低于" if close < row["support"] else "高于" if close > row["support"] else "持平于"
+        prices.append(f"{relation}历史参考位 {level} 元")
+    pct = row["change_pct"]
+    if pct is not None:
+        direction = "上涨" if pct > 0 else "下跌"
+        prices.append(f"较昨收{direction} {abs(pct):.2f}%" if pct else "与昨收持平")
+    previous = f"上次入选 {row['last_seen']}　{row.get('previous_state') or '原状态待核验'}"
     if not row.get("scan_verified"):
-        parts.append("11:30 扫描待核验")
-    return " · ".join(parts)
+        previous += " · 11:30 扫描待核验"
+    return (row["name"], row["ts_code"], "；".join(row["events"]), "，".join(prices), previous)
 
 
-def _observation_line(row):
+def _observation_item(row, day):
     label, _ = opportunity(row)
-    origin = (row.get("trend60") or {}).get("origin")
-    parts = [f"{row['name']} {row['ts_code']}", label, f"{row['score']:g}/80 分"]
-    if row.get("watch_since"):
-        parts.append(f"本轮达标 {str(row['watch_since']).replace('T', ' ')[:16]}")
-    if origin:
-        parts.append(f"结构起点 {str(origin).replace('T', ' ')[:16]}")
-    if row.get("reason"):
-        parts.append(row["reason"])
-    return " · ".join(parts)
+    def stamp(value):
+        return str(value or "").replace("T", " ")[:16].removeprefix(day + " ")
+    since = stamp(row.get("watch_since"))
+    origin = stamp((row.get("trend60") or {}).get("origin"))
+    context = [label]
+    if since:
+        context.append(f"{since} 达标")
+    if origin and origin != since:
+        context.append(f"结构起点 {origin}")
+    reason = (row.get("reason") or "").removesuffix("，仅作盘中观察")
+    reason = re.sub(r"^60F早期结构第\d+根，推进\d+阳；M8转升且收于M8上方，结构风险([\d.]+)%$",
+                    r"60分钟图上，8周期均线开始向上，收盘价在均线上方。距参考止损位 \1%。", reason)
+    return (row["name"], row["ts_code"], f"{row['score']:g}/80 分", reason, " · ".join(context))
+
+
+def _priority(row):
+    events = row["events"]
+    return (not bool(row.get("retired_at")), not any(e.startswith("11:30 ") for e in events),
+            not any("跌破" in e for e in events), row["ts_code"])
+
+
+def _round_summary(changes):
+    latest = [r for r in changes if any(e.startswith("11:30 ") for e in r["events"])]
+    if not latest:
+        return "11:30 未记录新的跟踪变化。"
+    groups = {}
+    for row in latest[:_FEATURED]:
+        events = [e.removeprefix("11:30 ") for e in row["events"] if e.startswith("11:30 ")]
+        groups.setdefault("、".join(events), []).append(row["name"])
+    lead = "；".join("、".join(names) + event for event, names in groups.items())
+    more = f"；另有 {len(latest) - _FEATURED} 只变化" if len(latest) > _FEATURED else ""
+    return f"11:30　{lead}{more}。"
+
+
+def _item_html(item, color):
+    name, code, event, basis, context = map(escape, item)
+    detail = f'<p style="margin:5px 0;font-size:16px;line-height:1.55">{basis}</p>' if basis else ""
+    return f'''<tr><td style="padding:12px 16px;border-bottom:1px solid #dce4e1">
+<h3 style="margin:0;font-size:19px;line-height:1.45">{name} <span style="font-size:14px;font-weight:normal;color:#53655e">{code}</span></h3>
+<p style="margin:4px 0;font-size:16px;line-height:1.5;font-weight:bold;color:{color}">{event}</p>{detail}
+<p style="margin:4px 0 0;font-size:14px;line-height:1.5;color:#53655e">{context}</p></td></tr>'''
+
+
+def _section_html(title, note, items, color):
+    header = f'''<tr><td style="padding:16px 16px 10px;background:#f0f4f1">
+<h2 style="margin:0;font-size:19px">{title}</h2>
+<p style="margin:4px 0 0;font-size:15px;line-height:1.5">{escape(note)}</p></td></tr>'''
+    return header + "".join(_item_html(item, color) for item in items)
+
+
+def _remaining_groups(rows):
+    groups = {}
+    for row in rows:
+        events = "；".join(e.partition("（收盘 ")[0] for e in row["events"])
+        if not row.get("scan_verified"):
+            events += " · 11:30 扫描待核验"
+        groups.setdefault(events, []).append(row["name"])
+    return [(event, "、".join(names)) for event, names in groups.items()]
 
 
 def report_followup(report):
@@ -75,40 +132,73 @@ def render(report, *, minimum=MIN_CANDIDATE_SCORE):
                           key=lambda row: (-row["score"], row["ts_code"]))
     retired = [row for row in tracked if row.get("retired_at")]
     active = [row for row in tracked if not row.get("retired_at")]
-    changes = retired + [row for row in active if row["events"]]
+    changes = sorted(retired + [row for row in active if row["events"]], key=_priority)
     unknown = sum(not row.get("scan_verified") for row in active)
     headline = "午间 60F 简报"
-    cutoff = f"60F 截至 {report['as_of']} · 日 K 背景截至 {report['daily_as_of']}"
-    summary = f"仍在跟踪 {len(active)} 只（扫描待核验 {unknown} 只），早盘移出 {len(retired)} 只，记录变化 {len(changes)} 只。"
-    prior_lines = [_tracking_line(row) for row in changes] or ["本轮暂无已记录的信号变化。"]
-    new_lines = [_observation_line(row) for row in observations] or ["本轮暂无符合条件的当日新观察。"]
-    footnote = "观察信号等待完整日 K 确认。附件含所有跟踪标的和新观察清单。"
+    cutoff = f"60F 截至 {report['as_of'][:16]}　·　日 K 截至 {report['daily_as_of'][:16]}"
+    summary = f"上午 {len(changes)} 只发生变化。"
+    summary += f"历史跟踪名单早盘移出 {len(retired)} 只。" if retired else "没有标的移出历史跟踪名单。"
+    lead = _round_summary(changes)
+    featured = [_tracking_item(row) for row in changes[:_FEATURED]]
+    remaining = _remaining_groups(changes[_FEATURED:])
+    new_items = [_observation_item(row, report["as_of"][:10]) for row in observations]
+    new_names = "、".join(row["name"] for row in observations[:_FEATURED])
+    if len(observations) > _FEATURED:
+        new_names += f"等 {len(observations)} 只"
+    new_lead = f"新增观察　{new_names}。" if observations else "上午暂无达标的新观察。"
+    if len(changes) > len(featured):
+        summary += f"先看 {len(featured)} 只，其余 {len(changes) - len(featured)} 只按变化列在文末。"
+    new_note = f"盘中评分 ≥ {minimum:g}/80，等待盘后日 K 确认。" if new_items else f"暂无达到 {minimum:g}/80 的新观察。"
+    footnote = f"附件含 {len(tracked)} 只历史标的和 {len(observations)} 只新观察。"
+    if unknown:
+        footnote += f"仍在跟踪的标的中，{unknown} 只的扫描状态待核验。"
     if "follow_up" not in report:
         footnote += "本期为旧归档，历史变化按当轮截止行情复核；缺少逐股扫描记录的状态列为待核验。"
-    sections = (("历史标的跟踪", summary, prior_lines), ("盘中新观察", f"今日新达标 {len(observations)} 只 · 盘中评分 ≥ {minimum:g}/80", new_lines))
-    text = "\n".join([headline, cutoff, *[part for title, line, items in sections for part in (title, line, *items)], footnote])
-    body = "".join(
-        f'<h2 style="font-size:19px;margin:22px 0 6px">{title}</h2><p>{escape(summary)}</p>'
-        + "".join(f'<p style="border-top:1px solid #e0e7ef;padding:10px 0;margin:0">{escape(line)}</p>' for line in lines)
-        for title, summary, lines in sections
-    )
-    html = f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<body style="margin:0;background:#edf2f7;color:#19344e;font-family:'Microsoft YaHei',Arial,sans-serif;font-size:16px;line-height:1.65">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:12px">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:860px;background:#fff;border-top:4px solid #1c5680">
-<tr><td style="padding:16px"><h1 style="margin:0;font-size:26px">{headline}</h1><p>{escape(cutoff)}</p>
-{body}<p style="color:#415a70">{footnote}</p></td></tr></table></td></tr></table></body></html>'''
+    sections = (("历史标的跟踪", summary, featured, "#79431d"), ("盘中新观察", new_note, new_items, "#176551"))
+    paragraphs = [headline, lead, new_lead, cutoff]
+    for title, note, items, _ in sections:
+        paragraphs.append(title + "\n" + note)
+        paragraphs.extend("\n".join(filter(None, (f"{name} {code}", event, basis, context)))
+                          for name, code, event, basis, context in items)
+    body = "".join(_section_html(*section) for section in sections)
+    if remaining:
+        paragraphs.append("其余历史标的")
+        body += '<tr><td style="padding:14px 16px 0"><h2 style="margin:0;font-size:18px">其余历史标的</h2></td></tr>'
+        for event, names in remaining:
+            paragraphs.append(f"{event}\n{names}")
+            body += (f'<tr><td style="padding:8px 16px;font-size:15px"><strong>{escape(event)}</strong><br>'
+                     f'{escape(names)}</td></tr>')
+    text = "\n\n".join([*paragraphs, footnote])
+    html = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;background:#eef2ef;color:#1b332b;font:16px/1.55 Arial,'Microsoft YaHei',sans-serif">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
+<!--[if mso]><table role="presentation" width="640"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:640px;table-layout:fixed;text-align:left;overflow-wrap:break-word">
+<tr><td bgcolor="#173d34" style="padding:16px;color:#fff">
+<h1 style="margin:0 0 8px;font-size:19px;color:#cce3d8">{headline}</h1>
+<p style="margin:0;font-size:20px;line-height:1.45;font-weight:bold">{escape(lead)}</p>
+<p style="margin:8px 0;font-size:17px">{escape(new_lead)}</p>
+<p style="margin:0;font-size:13px;color:#e1ede7">{escape(cutoff)}</p></td></tr>
+{body}<tr><td style="padding:14px 16px;font-size:15px">{escape(footnote)}</td></tr>
+</table><!--[if mso]></td></tr></table><![endif]--></td></tr></table></body></html>'''
     csv_file = StringIO(newline="")
     writer = csv.writer(csv_file)
-    writer.writerow(["分组", "代码", "名称", "信号状态", "备注", "上次入选", "原状态", "11:30扫描核验", "本轮达标", "盘中评分/80"])
-    for group, rows in (("历史跟踪", active), ("早盘移出", retired), ("盘中新观察", observations)):
+    writer.writerow(["分组", "代码", "名称", "信号状态", "备注", "上次入选", "原状态", "11:30扫描核验", "本轮达标", "盘中评分/80",
+                     "11:30收盘价", "较昨收涨跌幅(%)", "历史参考位", "本期变化"])
+    for group, rows in (("早盘移出", retired), ("历史跟踪", sorted(active, key=lambda r: (not r["events"], _priority(r)))),
+                        ("盘中新观察", observations)):
         for row in rows:
             new = group == "盘中新观察"
+            change = "待核验" if not row.get("scan_verified") else "无记录变化"
+            if new or row["events"]:
+                change = "新观察" if new else "有变化"
             fields = [group, row["ts_code"], row["name"], row["state"],
                       row.get("reason", "") if new else "、".join(row["events"]),
                       row.get("last_seen", ""), row.get("previous_state", ""),
                       "已核验" if new or row.get("scan_verified") else "待核验",
-                      row.get("watch_since", ""), row.get("score", "") if new else ""]
-            writer.writerow([f"'{value}" if str(value).startswith(("=", "+", "-", "@")) else value
+                      row.get("watch_since", ""), row.get("score", "") if new else "",
+                      (row.get("metrics") or {}).get("close") if new else row.get("close"),
+                      row.get("change_pct"), row.get("support"), change]
+            writer.writerow([f"'{value}" if isinstance(value, str) and value.startswith(("=", "+", "-", "@")) else value
                              for value in fields])
     return html, text, csv_file.getvalue(), {"tracked": len(tracked), "changes": len(changes), "new": len(observations)}

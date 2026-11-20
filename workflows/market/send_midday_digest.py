@@ -44,7 +44,8 @@ def _morning_report(day, *, preview=False):
 
 def _serialize(report, recipient, sender, *, preview=False):
     html, text, csv, counts = render(report, minimum=minimum_score())
-    subject = f"{'[预览] ' if preview else ''}Alpha Finance Radar | {report['as_of'][:10]} | 午间60F简报"
+    subject = (f"{'[预览] ' if preview else ''}午间60F简报｜{report['as_of'][:10]} · "
+               f"{counts['changes']} 只变化，{counts['new']} 只新观察")
     key = sha256(f"{recipient}|{report['run_id']}".encode()).hexdigest()[:24]
     message_id = f"<afr.midday.{key}@{sender.split('@')[1]}>"
     msg = message(sender, recipient, subject, text, html, {}, message_id, csv=csv)
