@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 import json
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from core.config import get_config
 from core.logger import get_logger
@@ -20,26 +19,15 @@ from core.local_state import file_lock, read_json, write_json
 from core.observability import observed
 from storage.schema.market import ensure_intraday_schema
 from storage.repositories import market as store
-from tools.kline.calendar import is_trading_day
+from tools.market.refresh_clock import SHANGHAI, overlap_start
 from workflows.market.sync_intraday import sync_one, SOURCE
 
 INTERVAL = 30
-SHANGHAI = ZoneInfo("Asia/Shanghai")
 logger = get_logger(__name__)
 
 
 def _root() -> Path:
     return Path(get_config().root_dir) / "output" / "market" / "intraday_30f"
-
-
-def _overlap_start(end: date, days: int = 5) -> date:
-    # Local mirror of refresh.overlap_start; avoids importing the scan stack.
-    start = end
-    for _ in range(days - 1):
-        start -= timedelta(days=1)
-        while not is_trading_day(start):
-            start -= timedelta(days=1)
-    return start
 
 
 def frozen_universe(refresh: bool = False) -> dict:
@@ -70,18 +58,7 @@ def _codes_for(members, end: date) -> list[str]:
     return sorted(
         row["ts_code"]
         for row in members
-        if row.get("list_date") and date.fromisoformat(row["list_date"]) <= end
-    )
-
-
-def _current_codes(end: date) -> list[str]:
-    """Daily incremental follows today's listed snapshot, unlike the freeze."""
-    return _codes_for(
-        [
-            {"ts_code": r["ts_code"], "list_date": str(r["list_date"]) if r["list_date"] else None}
-            for r in store.listed_universe()
-        ],
-        end,
+        if row.get("list_date") and date.fromisoformat(str(row["list_date"])) <= end
     )
 
 
@@ -114,10 +91,10 @@ def needs_sync(target: date) -> bool:
     return state.get("status") != "complete" or str(state.get("target", "")) < target.isoformat()
 
 
-def _fetch_pool(codes, start: str, end: str, workers: int, pace: float, stream) -> tuple[list, int]:
+def _fetch_pool(codes, start: str, end: str, workers: int, pace: float, ledger: Path) -> tuple[list, int]:
     failures = []
     imported = 0
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    with ledger.open("w", encoding="utf-8") as stream, ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
             pool.submit(sync_one, code, start, end, pace, INTERVAL, True): code
             for code in codes
@@ -145,8 +122,8 @@ def run_incremental(target: date, *, workers: int = 4, pace: float = .3) -> dict
     """Post-close gap repair over a five-trading-day overlap window."""
     get_config()
     ensure_intraday_schema()
-    start = _overlap_start(target)
-    codes = _current_codes(target)
+    start = overlap_start(target)
+    codes = _codes_for(store.listed_universe(), target)
     with file_lock(_root() / "sync.lock") as acquired:
         if not acquired:
             return {"status": "busy", "target": target.isoformat()}
@@ -155,11 +132,8 @@ def run_incremental(target: date, *, workers: int = 4, pace: float = .3) -> dict
         pending, _ = pending_for_incremental(codes, start, target)
         run_id = datetime.now(SHANGHAI).strftime("%Y%m%dT%H%M%S")
         ledger = _root() / f"{run_id}_incremental.jsonl"
-        failures = []
-        imported = 0
-        with ledger.open("w", encoding="utf-8") as stream:
-            failures, imported = _fetch_pool(
-                pending, start.isoformat(), target.isoformat(), workers, pace, stream)
+        failures, imported = _fetch_pool(
+            pending, start.isoformat(), target.isoformat(), workers, pace, ledger)
         audit = _final_audit(codes, start.isoformat(), target.isoformat())
         healthy = (
             not failures
@@ -217,13 +191,13 @@ def main() -> int:
 
     universe = frozen_universe(refresh=args.refresh_universe)
     members = universe["members"]
-    codes = _codes_for(members, end)
+    eligible_codes = _codes_for(members, end)
     if args.code:
         codes = [c.upper() for c in args.code]
     else:
         done = set() if args.retry_all else store.completed_codes(
             SOURCE, INTERVAL, args.start, args.end)
-        codes = [c for c in codes if c not in done]
+        codes = [c for c in eligible_codes if c not in done]
     if args.limit:
         codes = codes[:args.limit]
 
@@ -237,10 +211,9 @@ def main() -> int:
             print(json.dumps({"status": "busy",
                               "hint": "另一个30F任务正在运行，可稍后重试"}))
             return 1
-        with ledger.open("w", encoding="utf-8") as stream:
-            failures, imported = _fetch_pool(
-                codes, args.start, args.end, args.workers, args.pace, stream)
-        audited = codes if args.code else _codes_for(members, end)
+        failures, imported = _fetch_pool(
+            codes, args.start, args.end, args.workers, args.pace, ledger)
+        audited = codes if args.code else eligible_codes
         audit = _final_audit(audited, args.start, args.end)
     report = {
         **audit, "start": args.start, "end": args.end,

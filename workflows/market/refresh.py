@@ -21,19 +21,10 @@ from storage.repositories import market as store
 from storage.repositories.trend import publish
 from tools.kline.calendar import is_trading_day
 from tools.market.refresh_state import read_state, write_state, refresh_lock
-from tools.market.refresh_clock import SHANGHAI, expected_date
+from tools.market.refresh_clock import SHANGHAI, expected_date, overlap_start
 from tools.market.trend_data import load_dashboard, scan_cutoffs
 
 logger = get_logger(__name__)
-
-
-def overlap_start(end, days=5):
-    start = end
-    for _ in range(days - 1):
-        start -= timedelta(days=1)
-        while not is_trading_day(start):
-            start -= timedelta(days=1)
-    return start
 
 
 def needs_refresh(target):

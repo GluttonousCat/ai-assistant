@@ -9,12 +9,15 @@ from __future__ import annotations
 import argparse
 from datetime import date, datetime
 import json
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from core.config import get_config
 from core.local_state import write_json
 from core.logger import get_logger
-from storage.repositories import market as store
+from storage.repositories import intraday_audit
+from storage.repositories.intraday_audit import day_histogram
+from storage.repositories.market import read_bars
 
 logger = get_logger(__name__)
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -50,10 +53,10 @@ def _classify_suspensions(details: list[dict]) -> dict:
 
 
 def coverage(start: str, end: str) -> dict:
-    summary = store.interval_coverage_summary(30, start, end)
+    summary = intraday_audit.interval_coverage_summary(30, start, end)
     buckets = {}
     for bucket in ("partial", "traded_zero_bars", "daily_row_missing"):
-        rows = store.interval_coverage_details(30, start, end, bucket)
+        rows = intraday_audit.interval_coverage_details(30, start, end, bucket)
         buckets[bucket] = rows
         logger.info("覆盖审计 %s: %s", bucket, len(rows))
     report = {
@@ -66,32 +69,13 @@ def coverage(start: str, end: str) -> dict:
     return report
 
 
-def day_histogram(day: str) -> dict:
-    """Pure bar-count histogram for one day, independent of daily reference."""
-    with store.PgClient(read_only=True) as pg:
-        def histogram(interval: int) -> list[dict]:
-            return pg.fetch_all(
-                """SELECT n,count(*) AS stocks FROM (
-                     SELECT ts_code,count(*) AS n FROM stock.intraday_bar
-                     WHERE interval_minutes=%s AND source='akshare-sina' AND adjustment='none'
-                       AND bar_end >= %s::date AND bar_end < %s::date+1
-                     GROUP BY ts_code) t GROUP BY n ORDER BY n""",
-                (interval, day, day),
-            )
-        return {
-            "day": day,
-            "bars_30f": histogram(30),
-            "bars_60f": histogram(60),
-        }
-
-
 def samples(codes: list[str], start: str, end: str) -> dict:
     """Read back stored 30F and native 60F for eyeball verification."""
     out = {}
     for code in codes:
         out[code] = {
-            "30f": store.read_bars(code, start, end, period=30, limit=1000),
-            "60f": store.read_bars(code, start, end, period=60, limit=1000),
+            "30f": read_bars(code, start, end, period=30, limit=1000),
+            "60f": read_bars(code, start, end, period=60, limit=1000),
         }
     return out
 
@@ -107,14 +91,12 @@ def main() -> int:
     parser.add_argument("--skip-reconcile", action="store_true")
     args = parser.parse_args()
     get_config()
-    from pathlib import Path
-
     root = Path(get_config().root_dir) / "output" / "market" / "intraday_30f"
     run_id = datetime.now(SHANGHAI).strftime("%Y%m%dT%H%M%S")
 
     report = coverage(args.start, args.end)
     if not args.skip_reconcile:
-        report["merge_vs_native_60f"] = store.compare_30f_merge_60f(args.start, args.end)
+        report["merge_vs_native_60f"] = intraday_audit.compare_30f_merge_60f(args.start, args.end)
     path = root / f"{run_id}_coverage.json"
     write_json(path, report)
     print(json.dumps({"coverage_report": str(path),

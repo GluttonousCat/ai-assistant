@@ -132,6 +132,29 @@ def test_retry_is_bounded_and_success_clears_it():
     assert job._retry_at is None and job._retry_count == 0
 
 
+@pytest.mark.parametrize("failed", ["index_daily", "intraday_30f"])
+def test_market_stage_failure_preserves_sibling_result_and_schedules_retry(monkeypatch, failed):
+    target = date(2026, 11, 19)
+    calls = []
+
+    def run(name, day):
+        calls.append((name, day))
+        if name == failed:
+            raise TimeoutError(name)
+        return {"status": "complete"}
+
+    monkeypatch.setattr(scheduler, "_run_index_incremental", lambda day: run("index_daily", day))
+    monkeypatch.setattr(scheduler, "_run_intraday_30f", lambda day: run("intraday_30f", day))
+    job = scheduler.DailySyncScheduler()
+    result = asyncio.run(job._run_sync(include_financial=False, end=target, refresh_quotes=False))
+
+    assert calls == [("index_daily", target), ("intraday_30f", target)]
+    assert result[failed] == {"status": "error", "error_type": "TimeoutError"}
+    sibling = "index_daily" if failed == "intraday_30f" else "intraday_30f"
+    assert result[sibling] == {"status": "complete"}
+    assert job._retry_target == target and job._retry_at is not None
+
+
 def test_manual_trigger_queues_instead_of_waiting_for_provider_io():
     async def scenario():
         job = scheduler.DailySyncScheduler()

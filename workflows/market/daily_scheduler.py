@@ -26,7 +26,7 @@ from core.config import get_config as _cfg
 from core.logger import get_logger
 from core.observability import observed
 from tools.kline.calendar import is_trading_day
-from tools.market.refresh_clock import SHANGHAI, market_time as _market_time
+from tools.market.refresh_clock import SHANGHAI as SHANGHAI, market_time as _market_time
 
 logger = get_logger(__name__)
 
@@ -149,18 +149,15 @@ class DailySyncScheduler:
             except Exception as error:
                 logger.exception("行情更新异常")
                 result = {"status": "error", "error": str(error)}
-        try:
-            result["index_daily"] = await asyncio.to_thread(_run_index_incremental, end)
-        except Exception as error:
-            logger.warning("指数日K同步异常: %s", type(error).__name__)
-            result["index_daily"] = {"status": "error", "error_type": type(error).__name__}
-        # 30F runs after daily/60F and is isolated: its failures never block
-        # the daily refresh, the 60F pipeline or the digest schedules.
-        try:
-            result["intraday_30f"] = await asyncio.to_thread(_run_intraday_30f, end)
-        except Exception as error:
-            logger.warning("30F分钟线增量异常: %s", type(error).__name__)
-            result["intraday_30f"] = {"status": "error", "error_type": type(error).__name__}
+        for key, label, run_stage in (
+            ("index_daily", "指数日K同步", _run_index_incremental),
+            ("intraday_30f", "30F分钟线增量", _run_intraday_30f),
+        ):
+            try:
+                result[key] = await asyncio.to_thread(run_stage, end)
+            except Exception as error:
+                logger.warning("%s异常: %s", label, type(error).__name__)
+                result[key] = {"status": "error", "error_type": type(error).__name__}
         self._record_retry(end, result)
 
         # On an incomplete market refresh, return to the retry loop immediately.
