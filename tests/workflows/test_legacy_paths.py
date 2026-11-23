@@ -12,7 +12,7 @@ import pytest
     ("jobs.check_boundaries", "workflows.diagnostics.check_boundaries"),
     ("jobs.backtest_mtf", "workflows.quant.backtests.mtf"),
     ("jobs.cache_mainboard_minutes", "workflows.quant.inputs.cache_mainboard_minutes"),
-    ("jobs.research_quality_60f", "workflows.quant.studies.quality_60f"),
+    ("jobs.research_mainboard_60f", "workflows.quant.studies.mainboard_60f"),
 ])
 def test_legacy_import_uses_same_module(old_name, current_name):
     assert importlib.import_module(old_name) is importlib.import_module(current_name)
@@ -21,7 +21,6 @@ def test_legacy_import_uses_same_module(old_name, current_name):
 @pytest.mark.parametrize(("command", "options"), [
     (["-m", "jobs.refresh_market"], [b"--skip-quotes", b"--end"]),
     (["-m", "workflows.market.refresh"], [b"--skip-quotes", b"--end"]),
-    (["-m", "jobs.research_quality_60f"], [b"--declare-only"]),
     (["-m", "jobs.backtest_reversal_exits"], [b"--publish-only", b"--offline"]),
     (["-m", "jobs.cache_mainboard_minutes"], [b"--workers"]),
     (["jobs/smoke_mcp_stdio.py"], [b"--args-json"]),

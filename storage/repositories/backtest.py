@@ -125,7 +125,7 @@ def publish(result, trade_page_size=500):
             )
 
 
-def list_runs(limit=50):
+def list_runs(limit=50, *, strategy_id=None):
     with PgClient(read_only=True) as pg:
         if not pg.fetch_one("SELECT to_regclass('stock.backtest_run') AS name")["name"]:
             return []
@@ -133,8 +133,9 @@ def list_runs(limit=50):
             """SELECT run_id::text,suite_id::text,created_at::text,strategy_id,timeframe,
             start_date::text,end_date::text,universe_mode,payload->'metrics' AS metrics,
             payload->'diagnostics' AS diagnostics,payload->>'strategy_version' AS strategy_version,
-            payload->>'execution_version' AS execution_version FROM stock.backtest_run ORDER BY created_at DESC,run_id LIMIT %s""",
-            (limit,),
+            payload->>'execution_version' AS execution_version FROM stock.backtest_run
+            WHERE (%s::text IS NULL OR strategy_id=%s) ORDER BY created_at DESC,run_id LIMIT %s""",
+            (strategy_id, strategy_id, limit),
         )
 
 
@@ -167,6 +168,28 @@ def annotate_diagnostics(run_id, diagnostics):
             WHERE run_id=%s::uuid""",
             (Json(diagnostics), run_id),
         )
+
+
+def release_fills(code, cutoff):
+    with PgClient(read_only=True) as pg:
+        if not pg.fetch_one("SELECT to_regclass('stock.backtest_run') AS name")["name"]:
+            return []
+        return pg.fetch_all("""
+            WITH run AS (
+                SELECT run_id, payload FROM stock.backtest_run
+                WHERE strategy_id='dual_volume_release' AND universe_mode='all'
+                  AND end_date<=%s::date ORDER BY end_date DESC, created_at DESC LIMIT 1
+            ), campaigns AS (
+                SELECT t.payload AS p FROM stock.backtest_trade t JOIN run USING(run_id)
+                WHERE t.payload->>'ts_code'=%s
+                UNION ALL
+                SELECT p FROM run, jsonb_array_elements(run.payload->'open_positions') p
+                WHERE p->>'ts_code'=%s
+            )
+            SELECT f->>'time' AS at, f->>'side' AS side, p->>'family' AS family
+            FROM campaigns, jsonb_array_elements(p->'fills') f
+            WHERE (f->>'time')::timestamp<=%s::timestamp ORDER BY at
+        """, (cutoff, code, code, cutoff))
 
 
 def load_run(run_id, offset=0, limit=100):

@@ -1,5 +1,4 @@
 """Regression tests for false freshness, stale responses and frozen scan rules."""
-from dataclasses import asdict
 from datetime import date, datetime
 from types import SimpleNamespace
 
@@ -74,21 +73,17 @@ def test_os_lock_prevents_concurrent_cli_and_scheduler(market):
         assert acquired
 
 
-def test_new_quotes_keep_the_published_strategy_configuration(market, monkeypatch):
-    from jobs import scan_trend
-    from skills.trend.mtf import MtfConfig, version_for
-    cfg = MtfConfig(fresh_reversal=True, reversal_cycle_reset=True, risk_setups=False)
-    monkeypatch.setattr(job, "load_dashboard", lambda **kw: {"metadata": {"config": asdict(cfg)}})
+def test_new_quotes_publish_only_the_official_strategy(market, monkeypatch):
+    from workflows.market import release_screen
+
+    monkeypatch.setattr(job, "load_dashboard", lambda **kw: {"as_of": "2026-11-12 15:00:00"})
+    monkeypatch.setattr("workflows.market.sync_intraday_30f.needs_sync", lambda day: False)
+    monkeypatch.setattr("tools.market.sync_index.pending_index_days", lambda day: [])
+    monkeypatch.setattr(release_screen, "scan", lambda *args: ("2026-11-13 15:00:00", {}, []))
     seen = []
-
-    def scan(target, config, **kwargs):
-        assert asdict(config) == asdict(cfg)
-        return "2026-11-13T15:00:00", {"config": asdict(config)}, []
-
-    monkeypatch.setattr(scan_trend, "scan", scan)
     monkeypatch.setattr(job, "publish", lambda *args: seen.append(args))
     job.publish_snapshot(date(2026, 11, 13), {})
-    assert seen[0][2] == version_for(cfg)
+    assert seen[0][2] == release_screen.VERSION
 
 
 def test_fresh_daily_maximum_cannot_hide_stale_minutes_or_snapshot(monkeypatch):

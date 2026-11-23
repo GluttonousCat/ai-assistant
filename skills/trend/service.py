@@ -10,6 +10,7 @@ from tools.market.trend_data import (
     load_dashboard,
     refresh_freshness,
 )
+from skills.trend.screen_version import is_release_config
 from skills.trend.strategy import TrendConfig, evaluated_bars
 from skills.trend.parent_context import (
     annotate_chart,
@@ -21,10 +22,8 @@ from skills.trend.parent_context import (
 def dashboard(run_id=None, include_rows=True, *, min_numeric_score=None):
     snapshot = load_dashboard(run_id, include_rows, min_numeric_score=min_numeric_score)
     if snapshot and run_id is None:
-        from skills.trend.mtf import DUAL_VERSION
-
-        from skills.trend.v4_screen import VERSION as V4
-        snapshot = {**snapshot, "latest_rules_version": V4 if snapshot.get("version") == V4 else DUAL_VERSION}
+        from skills.trend.release_screen import VERSION
+        snapshot = {**snapshot, "latest_rules_version": VERSION}
         if include_rows:
             snapshot["freshness"] = refresh_freshness(snapshot)
     return snapshot
@@ -45,8 +44,10 @@ def stock_detail(
         else adjusted_bars(code, start, end)
     )
     frame, issue = adjust_prices(frame)
-    if (config or {}).get("selection_mode") == "v4":
-        from skills.trend.v4_screen import chart
+    if is_release_config(config or {}):
+        from skills.trend.release_screen import chart, chart_evidence
+        if timeframe == "60F" and not issue and not frame.empty:
+            config = chart_evidence(config, code, end)
         return chart(frame, code, end, timeframe, config, issue)
     if frame.empty:
         return {"data": [], "issue": issue, "price_basis": "raw", "code": code}

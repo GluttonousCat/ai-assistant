@@ -41,31 +41,20 @@ def needs_refresh(target):
     )
 
 
-def publish_snapshot(target, coverage, progress=None, *, activate_v4=False, panel=None):
-    from workflows.market.scan_trend import scan
-    from skills.trend.strategy import TrendConfig, VERSION
-    from skills.trend.mtf import MtfConfig, version_for
+def publish_snapshot(target, coverage, progress=None, *, panel=None):
+    from workflows.market import release_screen
+    from workflows.market.sync_intraday_30f import needs_sync, run_incremental
+    from tools.market.sync_index import pending_index_days, refresh_index_bars
 
     previous = load_dashboard(include_rows=False)
-    # Refresh data under the published rules, never silently switch strategy versions.
-    settings = previous["metadata"]["config"] if previous else {"selection_mode": "v4"}
-    if activate_v4 or settings.get("selection_mode") == "v4":
-        from workflows.market import v4_screen
-        from workflows.market.sync_intraday_30f import needs_sync, run_incremental
-        from tools.market.sync_index import pending_index_days, refresh_index_bars
-
-        if previous and str(previous["as_of"])[:10] > target.isoformat():
-            raise ValueError("目标日期早于当前快照")
-        if needs_sync(target) and run_incremental(target).get("status") != "complete":
-            raise ValueError("原生30F采集尚未完成")
-        if pending_index_days(target) and refresh_index_bars(target).get("status") != "complete":
-            raise ValueError("指数日线尚未补齐")
-        cutoff, metadata, rows = v4_screen.scan(target, progress, panel)
-        version = v4_screen.VERSION
-    else:
-        cfg = (MtfConfig if settings.get("selection_mode") == "mtf" else TrendConfig)(**settings)
-        cutoff, metadata, rows = scan(target.isoformat(), cfg, workers=2, batch_size=50, progress=progress)
-        version = version_for(cfg) if cfg.selection_mode == "mtf" else VERSION
+    if previous and str(previous["as_of"])[:10] > target.isoformat():
+        raise ValueError("目标日期早于当前快照")
+    if needs_sync(target) and run_incremental(target).get("status") != "complete":
+        raise ValueError("原生30F采集尚未完成")
+    if pending_index_days(target) and refresh_index_bars(target).get("status") != "complete":
+        raise ValueError("指数日线尚未补齐")
+    cutoff, metadata, rows = release_screen.scan(target, progress, panel)
+    version = release_screen.VERSION
     if cutoff[:10] != target.isoformat():
         raise ValueError("扫描截止日期与任务目标不一致，拒绝发布")
     metadata["refresh_coverage"] = coverage

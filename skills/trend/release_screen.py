@@ -1,24 +1,37 @@
-"""Presentation and provisional hourly observations for the deployed V4 screen."""
+"""Presentation and provisional hourly observations for the deployed v1.0 screen."""
 
 import json
 
 import pandas as pd
 
+from skills.trend.screen_version import is_release_config
 from skills.trend.volume_trend import hourly_trend_signals
 from skills.trend.hourly_watch import watch_events
 
-VERSION = "60f-v4-dual-volume-regime-1"
+VERSION = "60f-dual-volume-v1.0"
 LABELS = {"base_rebound": "底部反转", "trend_pullback": "趋势回调"}
 
 
-def chart_config(config, row):
-    if config.get("selection_mode") != "v4":
+def chart_config(config, row, run_id=None):
+    if not is_release_config(config):
         return config
     return {
         **config,
+        "chart_run_id": run_id,
         "origin": (row.get("trend60") or {}).get("origin"),
         "pattern": row.get("pattern"),
+        "screen_events": row.get("screen_events", []),
+        "decision": row.get("bar_end") if row.get("eligible") else None,
     }
+
+
+def chart_evidence(config, code, cutoff):
+    from tools.market.backtest_data import release_fills
+    from tools.market.trend_data import published_chart_events
+
+    run_id = config.get("chart_run_id")
+    return {**config, "fills": release_fills(code, cutoff),
+            "published": published_chart_events(run_id, code) if run_id else []}
 
 
 def chart(frame, code, end, timeframe, settings, issue):
@@ -50,6 +63,39 @@ def chart(frame, code, end, timeframe, settings, issue):
             mark = pd.to_datetime(data.bar_end).eq(pd.Timestamp(settings["origin"]))
             data.loc[mark, "reversal_ignition"] = True
             data.loc[mark, "pattern"] = settings["pattern"]
+        if not issue and timeframe == "60F":
+            stamps = pd.to_datetime(data.bar_end)
+            marks = {}
+
+            def add(at, stage, family, replay=False):
+                if at:
+                    item = {"stage": stage, "family": family, "replay": replay}
+                    group = marks.setdefault(pd.Timestamp(at), [])
+                    for previous in group:
+                        if (previous["stage"], previous["family"]) == (stage, family):
+                            previous["replay"] &= replay
+                            break
+                    else:
+                        group.append(item)
+
+            for event in settings.get("screen_events", []):
+                if pd.Timestamp(event["at"]) <= pd.Timestamp(end):
+                    replay = True
+                    add(event["origin"], "形态观察", event["family"], replay)
+                    if event["entry"]:
+                        add(event["at"], "入场候选", event["family"], replay)
+            for event in settings.get("published", []):
+                add(event["origin"], "形态观察", event["family"])
+                if event["entry"]:
+                    add(event["at"], "入场候选", event["family"])
+            add(settings.get("origin"), "形态观察", settings.get("pattern"))
+            add(settings.get("decision"), "入场候选", settings.get("pattern"))
+            for fill in settings.get("fills", []):
+                at = pd.Timestamp(fill["at"])
+                if at.time() == pd.Timestamp("09:30").time():
+                    at += pd.Timedelta(hours=1)
+                add(at, "回测买入" if fill["side"] == "buy" else "回测卖出", fill["family"])
+            data["screen_marks"] = stamps.map(marks)
     return dict(
         code=code,
         as_of=end,
@@ -59,7 +105,7 @@ def chart(frame, code, end, timeframe, settings, issue):
         price_basis="raw" if issue else "forward_asof",
         volume_unit="share",
         amount_unit="CNY",
-        data=json.loads(data.tail(1000).to_json(orient="records", date_format="iso")),
+        data=json.loads(data.to_json(orient="records", date_format="iso")),
     )
 
 

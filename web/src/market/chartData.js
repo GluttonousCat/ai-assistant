@@ -29,13 +29,26 @@ export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabe
       return rows.filter((r) => r.tracking_signal).map((r) => ({
         time: r.time, position: 'aboveBar', shape: 'arrowDown', color: '#dfb671', text: referenceLabel,
       }))
-    case 'v4': {
+    case 'v4':
+    case 'dual_volume': {
       if (timeframe !== '60F') return []
-      const pinned = signalMarkers(rows).map((marker) => ({ ...marker, text: `V4 · ${marker.text}` }))
-      const replay = rows.filter((row) => row.replay_watch && !row.reversal_ignition).map((row) => ({
+      const pinned = signalMarkers(rows).map((marker) => ({ ...marker, text: `v1.0 · ${marker.text}` }))
+      const replay = rows.filter((row) => row.replay_watch).map((row) => ({
         time: row.time, position: 'belowBar', shape: 'circle', color: '#a4b7bf', text: `复盘 · ${row.replay_watch}`,
       }))
-      return [...pinned, ...replay].sort((a, b) => a.time - b.time)
+      const marked = new Set()
+      const formal = rows.flatMap((row) => (row.screen_marks || []).map(({ stage, family, replay: historical }) => {
+        marked.add(row.time)
+        const buy = stage === '回测买入', sell = stage === '回测卖出', entry = stage === '入场候选'
+        return { time: row.time, position: buy || entry ? 'belowBar' : 'aboveBar',
+          shape: sell ? 'arrowDown' : buy ? 'arrowUp' : entry ? 'square' : 'circle',
+          color: sell ? '#ed9d88' : buy || entry ? '#68bea2' : opportunityFor(family).color,
+          text: `${historical ? 'v1.0复盘' : buy || sell ? '全池' : 'v1.0已发布'} · ${opportunityFor(family).label} · ${stage}` }
+      }))
+      const tracked = rows.filter((r) => r.tracking_signal).map((r) => ({
+        time: r.time, position: 'aboveBar', shape: 'circle', color: '#dfb671', text: referenceLabel,
+      }))
+      return [...pinned.filter((m) => !marked.has(m.time)), ...formal, ...replay, ...tracked].sort((a, b) => a.time - b.time)
     }
     case 'mtf':
       return timeframe === '1D' || freshReversal ? signalMarkers(rows, { dailyEntry: true }) : []
@@ -98,3 +111,5 @@ export function restoreView(rows, view) {
   const offset = index - view.anchorIndex
   return { from: view.range.from + offset, to: view.range.to + offset }
 }
+
+export const isReleaseMode = (mode) => mode === 'dual_volume' || mode === 'v4'

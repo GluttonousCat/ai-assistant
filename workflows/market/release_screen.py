@@ -1,4 +1,4 @@
-"""Publish the close-of-session signal list from the fixed dual-setup V4 rules."""
+"""Publish the close-of-session signal list from the fixed dual-setup v1.0 rules."""
 
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -11,7 +11,7 @@ from core.local_state import read_json
 from skills.quant.v4_bid_curve import declare_limits
 from skills.quant.v4_native_patterns import native_orders
 from skills.trend import MIN_CANDIDATE_SCORE
-from skills.trend.v4_screen import LABELS, VERSION
+from skills.trend.release_screen import LABELS, VERSION
 from skills.trend.volume_trend import _market_state
 from tools.market.backtest_data import input_dates, quotes
 from tools.market.trend_data import scan_universe
@@ -120,10 +120,11 @@ def inputs(end, members, progress, panel):
     return stocks, issues, ctx
 
 
-def scan(target, progress=None, panel=None):
+def scan(target, progress=None, panel=None, *, frozen_members=None):
     end = target.isoformat()
+    universe = scan_universe(end, listed=True) if frozen_members is None else frozen_members
     members = sorted(
-        (m for m in scan_universe(end, listed=True) if not risk_name(m["name"])),
+        (m for m in universe if not risk_name(m["name"])),
         key=lambda m: m["ts_code"],
     )
     if not members or not all(m.get("observed_at") for m in members):
@@ -134,7 +135,7 @@ def scan(target, progress=None, panel=None):
         or len(stocks) + len(issues) != len(members)
         or str(ctx.clock[-1].date()) != end
     ):
-        raise ValueError("V4行情覆盖或截止日不一致")
+        raise ValueError("v1.0行情覆盖或截止日不一致")
     policy_ctx, _ = exit_terms(ctx, "keep_tail", PLAN)
     day = pd.Timestamp(end)
     policy = policy_ctx.policies[day]
@@ -163,6 +164,20 @@ def scan(target, progress=None, panel=None):
         }
         for m in members
     }
+    for stock in selected:
+        events = []
+        for sig in stock.signals:
+            if not sig["preferred"]:
+                continue
+            decision = stock.times[sig["i"]]
+            if decision > ctx.clock[-1]:
+                continue
+            events.append({
+                "origin": sig["leg"], "at": decision.isoformat(), "family": sig["family"],
+                "entry": policy_ctx.policies[decision.normalize()].risk_multiplier > 0,
+            })
+        if events:
+            rows[stock.code]["screen_events"] = events
     for rank, (stock, sig) in enumerate(signals):
         i, evidence = sig["i"], sig["evidence"]
         scale = stock.data["scale"][i]
@@ -208,7 +223,7 @@ def scan(target, progress=None, panel=None):
     )
     metadata = dict(
         **stats,
-        config=dict(selection_mode="v4", risk_setups=True),
+        config=dict(selection_mode="dual_volume", risk_setups=True),
         start=START,
         factor_latest=end,
         price_basis="forward_asof",

@@ -165,6 +165,21 @@ def latest_snapshot(run_id: str | None = None, include_rows: bool = True, *,
     return {**_public_run(run), "data": [payload for (payload,) in rows]}
 
 
+def published_chart_events(run_id, code):
+    with PgClient(read_only=True) as pg:
+        return pg.fetch_all("""
+            SELECT DISTINCT signal.payload#>>'{trend60,origin}' AS origin,
+                   signal.payload->>'bar_end' AS at, signal.payload->>'pattern' AS family,
+                   signal.payload->'eligible' = 'true'::jsonb AS entry
+            FROM stock.trend_scan anchor
+            JOIN stock.trend_scan scan ON scan.version = anchor.version
+                AND scan.as_of <= anchor.as_of AND scan.created_at <= anchor.created_at
+            JOIN stock.trend_signal signal ON signal.run_id = scan.run_id AND signal.ts_code = %s
+            WHERE anchor.run_id = %s AND signal.payload->'setup_watch' = 'true'::jsonb
+              AND signal.payload#>>'{trend60,origin}' IS NOT NULL
+        """, (code, run_id))
+
+
 def _public_run(run):
     # JSONB metadata and payloads are already decoded. Only these SQL timestamps
     # need the historical wire format (space separator and session UTC offset).

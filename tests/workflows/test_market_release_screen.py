@@ -7,13 +7,13 @@ import pandas as pd
 from skills.quant.adaptive_policy import fixed_policy
 from skills.quant.v4_opportunity_mix import Mix
 from skills.trend.digest import select_stocks
-from skills.trend.v4_screen import chart, chart_config
-from workflows.market import v4_screen
+from skills.trend.release_screen import chart, chart_config
+from workflows.market import release_screen
 from workflows.quant.inputs.v4_context import V4Context
 
 
 def test_release_selects_the_frozen_dual_setup_in_round_robin_order():
-    assert v4_screen.MIXES[3] == Mix(("sector", "gap", "peer", "steps"), "trend_bids")
+    assert release_screen.MIXES[3] == Mix(("sector", "gap", "peer", "steps"), "trend_bids")
 
 
 def test_switching_after_first_bar_does_not_backdate_its_strategy(monkeypatch):
@@ -34,7 +34,7 @@ def test_switching_after_first_bar_does_not_backdate_its_strategy(monkeypatch):
     assert calls == [("2026-11-23", "2026-11-23T10:30:00+08:00")]
 
 
-def test_v4_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
+def test_release_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
     day = pd.Timestamp("2026-11-20")
     clock = pd.DatetimeIndex([day + pd.Timedelta(hours=15)])
     stock = SimpleNamespace(
@@ -63,16 +63,16 @@ def test_v4_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
     )
     policy = replace(fixed_policy(), state="protect", risk_multiplier=0.0)
     ctx = V4Context(clock, {day: policy}, frozenset())
-    monkeypatch.setattr(v4_screen, "scan_universe", lambda *a, **kw: [member])
-    monkeypatch.setattr(v4_screen, "inputs", lambda *args: ([stock], {}, ctx))
+    monkeypatch.setattr(release_screen, "scan_universe", lambda *a, **kw: [member])
+    monkeypatch.setattr(release_screen, "inputs", lambda *args: ([stock], {}, ctx))
     monkeypatch.setattr(
-        v4_screen,
+        release_screen,
         "MixAccount",
         lambda *args: SimpleNamespace(signals=lambda mix: [stock]),
     )
-    monkeypatch.setattr(v4_screen, "declare_limits", lambda stocks, *args: stocks)
-    _, meta, rows = v4_screen.scan(day.date())
-    assert meta["strategy_version"] == v4_screen.VERSION
+    monkeypatch.setattr(release_screen, "declare_limits", lambda stocks, *args: stocks)
+    _, meta, rows = release_screen.scan(day.date())
+    assert meta["strategy_version"] == release_screen.VERSION
     assert meta["eligible"] == 0 and meta["opportunity_watch"] == 1
     signals = select_stocks(dict(metadata=meta, data=rows))
     assert (
@@ -96,3 +96,17 @@ def test_v4_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
         r["eligible"] or r["reversal_ignition"]
         for r in chart(frame, stock.code, str(clock[0]), "1D", cfg, None)["data"]
     )
+
+
+def test_observation_entry_and_simulated_fill_keep_their_own_bar():
+    times = pd.to_datetime(["2026-11-19 11:30", "2026-11-19 15:00", "2026-11-20 10:30"])
+    frame = pd.DataFrame({"bar_end": times, **{k: [10.] * 3 for k in ("open", "high", "low", "close", "volume", "amount")}})
+    family = "trend_pullback"
+    settings = {
+        "screen_events": [{"at": str(times[1]), "origin": str(times[0]), "family": family, "entry": True}],
+        "fills": [{"at": "2026-11-20 09:30", "side": "buy", "family": family}],
+    }
+    bars = chart(frame, "600001.SH", str(times[-1]), "60F", settings, None)["data"]
+    assert [[(m["stage"], m["replay"]) for m in bar["screen_marks"]] for bar in bars] == [
+        [("形态观察", True)], [("入场候选", True)], [("回测买入", False)]
+    ]

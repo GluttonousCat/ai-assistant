@@ -4,6 +4,8 @@ import math
 from zoneinfo import ZoneInfo
 
 from skills.trend.digest import select_stocks
+from skills.trend.release_screen import chart_config
+from skills.trend.screen_version import is_release_config
 from skills.trend.chart_history import stock_chart as stock_detail
 from tools.market.trend_data import load_dashboard, scan_daily_inputs, tracking_calendar, tracking_days
 
@@ -117,8 +119,14 @@ def follow_up_chart(code, run_id, timeframe="1D", now=None):
     if not snapshot or not any(r["ts_code"] == code for r in select_stocks(snapshot)):
         raise LookupError("该股票不在所选快照的候选名单中")
     end = completed_end(now)
-    result = stock_detail(code, snapshot["metadata"]["start"], end,
-                          snapshot["metadata"]["config"], timeframe)
+    config = snapshot["metadata"]["config"]
+    source = snapshot
+    if timeframe == "60F" and is_release_config(config):
+        latest = load_dashboard(code=code)
+        if latest and latest["version"] == snapshot["version"] and str(latest["as_of"]) <= end:
+            source = latest
+        config = chart_config(config, next(iter(source["data"]), {}), source["run_id"])
+    result = stock_detail(code, snapshot["metadata"]["start"], end, config, timeframe)
     signal_date = str(snapshot["as_of"])[:10]
     signal_bars = [r for r in result["data"] if str(r["bar_end"])[:10] == signal_date]
     marker_end = str(signal_bars[-1]["bar_end"]) if signal_bars else None
@@ -127,5 +135,6 @@ def follow_up_chart(code, run_id, timeframe="1D", now=None):
         for key in ("eligible", "first_watch", "resume_watch", "swing_ignition", "reversal_ignition"):
             bar[key] = False
         bar["tracking_signal"] = str(bar["bar_end"]) == marker_end
-    return {**result, "signal_date": signal_date, "run_id": run_id, "as_of": end,
+    return {**result, "config": {"selection_mode": config["selection_mode"] if timeframe == "60F" and is_release_config(config) else "tracking"},
+            "signal_date": signal_date, "run_id": run_id, "as_of": end,
             "signal_close": signal_bars[-1].get("close") if signal_bars else None}

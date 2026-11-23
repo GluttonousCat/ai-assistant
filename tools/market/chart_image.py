@@ -38,6 +38,30 @@ def _signal_marker(row):
     return marker if confirmed else "o", color
 
 
+def _chart_markers(row):
+    marks = row.get("screen_marks") or []
+    styles = []
+    for mark in marks:
+        stage = mark["stage"]
+        if stage == "形态观察":
+            styles.append(("o", opportunity(mark)[1], True))
+        elif stage == "入场候选":
+            styles.append(("s", "#68bea2", False))
+        elif stage == "回测买入":
+            styles.append(("^", "#68bea2", False))
+        elif stage == "回测卖出":
+            styles.append(("v", "#ed9d88", True))
+    if marks and row.get("tracking_signal"):
+        styles.append(("o", "#dfb671", True))
+    if not marks:
+        legacy = _signal_marker(row)
+        if legacy:
+            styles.append((*legacy, bool(row.get("reversal_ignition"))))
+    if row.get("replay_watch"):
+        styles.append(("o", "#a4b7bf", False))
+    return styles
+
+
 def render_pair(daily, minute, *, stop=None):
     panels = ((daily, "日K · 近5年历史", None, True),
               (minute, "60F · 趋势与局部触发", MINUTE_BARS, False))
@@ -111,10 +135,12 @@ def _render(panels, *, stop=None, overview=()):
             ax.text(.01, (stop-ymin)/(ymax-ymin), f"参考止损 {stop:.2f}", transform=ax.transAxes,
                     color="#e5a579", fontsize=13 if single else 9, fontproperties=font, va="bottom")
         for i, row in enumerate(rows):
-            style = _signal_marker(row)
-            if style:
-                marker, color = style
-                y = high[i] + span*.055 if row.get("reversal_ignition") else low[i] - span*.055
+            offsets = {True: 0, False: 0}
+            for marker, color, above in _chart_markers(row):
+                offset = span * (.035 + offsets[above] * .033)
+                offsets[above] += 1
+                y = high[i] + offset if above else low[i] - offset
+                ymin, ymax = min(ymin, y - span*.025), max(ymax, y + span*.025)
                 ax.scatter(i, y, color=color, s=40, marker=marker, zorder=6,
                            edgecolors="#11100f", linewidths=.6)
         ax.axhline(close[-1], color="#82745d", linewidth=.65, linestyle=":")
@@ -165,8 +191,8 @@ def _render(panels, *, stop=None, overview=()):
                      fontsize=13, color="#d5cec3", loc="left", pad=6)
         for spine in ax.spines.values():
             spine.set_visible(False)
-    if not single:
-        fig.text(.045, .012, "前复权 · M8 / M13 / M21    ▲ 日K入场标记    ● 60F观察标记（非入场）",
+    if not daily or not single:
+        fig.text(.045, .012, "60F   ● 观察   ■ 入场候选   ▲ 回测买入   ▼ 回测卖出",
                  color="#8f867a", fontproperties=font, fontsize=10)
     buffer = BytesIO()
     canvas.print_png(buffer)

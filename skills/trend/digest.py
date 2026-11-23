@@ -9,7 +9,7 @@ from operator import ge, gt
 from skills.trend import MIN_CANDIDATE_SCORE
 from skills.trend.chart_history import stock_chart as stock_detail
 from skills.trend.screen_version import screen_version_label
-from skills.trend.v4_screen import chart_config
+from skills.trend.release_screen import chart_config
 from tools.market.chart_image import DIGEST_DAILY_BARS, MINUTE_BARS, opportunity, render_digest_chart
 from tools.market.trend_data import digest_stock_context
 from tools.market.universe import risk_name
@@ -62,7 +62,7 @@ def stock_cards(snapshot, rows):
         for period in CHARTS:
             cutoff = timeframes.get(period, {}).get("as_of", snapshot["as_of"])
             detail = stock_detail(code, snapshot["metadata"]["start"], cutoff,
-                                  chart_config(snapshot["metadata"]["config"], row), period)
+                                  chart_config(snapshot["metadata"]["config"], row, snapshot["run_id"]), period)
             last_bar = str(detail["data"][-1]["bar_end"]).replace("T", " ")[:19] if detail["data"] else None
             if detail.get("issue") or last_bar != str(cutoff).replace("T", " ")[:19]:
                 raise IncompleteChart(f"{code} {period}图表数据不完整")

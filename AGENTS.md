@@ -27,9 +27,8 @@ core/        基础设施 (引擎与各层共用的地基, 不含业务):
              net/helpers·paths/json_response(共用模型JSON解析)
              config并发初始化完整发布/失败可重试；logger并发只建一组handler；security仅密码/JWT，临时密钥每进程固定
 skills/      领域技能 (每技能一目录, 专业知识放 prompt):
-             quant新增candidate_quality(原始质量与月度排序分分离/72原始分门槛)、label_research(冻结因果特征恢复/辅助标签比较/绝对与相对收益确认)、wyckoff(量价事件适配及移动防守)、wyckoff_hybrid(Spring反转与均线量价回调/按机会类型管理及反转席位限制，均限研究)、support_protection(买入后已确认60F更高低点/盘后上移保护)、stop_orders(显式预挂保护/完成60F后下一根才启用保本/标注日K替代，不改变默认盘后执行)；
-             quant(workspace自由组合规则/自然语言条件树/模板兼容/冻结任务；rule_models·rule_indicators·rule_prepare负责有界规则/多周期因果计算，RuleExecutionConfig实际买价止损/显式离场；workspace_runner分派规则或v8模板；v10 tranches/tranche_engine/tranche_prepare:442/532分批、逐批T+1/FIFO、完整周期胜率及部分已实现盈亏；v9结构持有/固定对照；v8参数研究/盘后触发次日执行; 见 docs/agents/quant_backtesting.md) /
-             trend(episodes.py连续入选合轮/升级不重开/20交易日归档；chart_history.py独立5年日K展示不改冻结信号；tracking.py历史名单前向跟踪/T+1·3·5·10/真实因子/交易日/缺失分离；parent_context.py独立日K母趋势标注，局部60F反转可属上涨回调，保留原信号与入场条件；structure.py V9有序结构；swing.py V8底背离/回调；V7及更早快照兼容; M8/M13/M21; 见 docs/frontend/stock_dashboard.md) /
+             quant(正式60F双形态、30F量价、市场情绪与532/442分批；个人工作台保留自定义条件树、模板和冻结回测；见 docs/agents/quant_release.md 与 quant_backtesting.md) /
+             trend(release_screen 正式筛选展示；episodes 连续入选合轮；chart_history 五年日K；tracking 交易日跟踪；盘中观察、盘后候选、模拟成交分别标注；见 docs/frontend/stock_dashboard.md) /
              fin_query(Text-to-SQL) / report(skill无SQL编排/normalization纯规范化/ocr后台队列/analysis短事务及提交后续接/collection兼容出口) / scanned_report(OCR) /
              beta_alpha(产业链Beta+个股Alpha: chains种子链/analysis；回归在tests/skills/beta_alpha) /
              content(内容资产管线: 画像/公众号文章/PPT/年报解读) /
@@ -38,16 +37,15 @@ workflows/   常驻服务、数据流程、离线研究与自检，按职责分�
              runtime/：lifecycle 组合依赖、operations 注入后台接口、scheduled_task 统一启停，另有独立哨兵和企微桥接
              market/：daily_scheduler 交易日17点增量与失败重试；intraday_scheduler 四轮收盘120秒后采集；
                      refresh/collect_intraday/scan_intraday/scan_trend 负责回补、逐股审计与原子发布；
-                     v4_screen 复用量化端冻结的双形态规则作正式盘后筛选，盘中只发布已完成小时的量价观察，收盘邮件读取同一正式快照；
+                     release_screen 复用 v1.0 双形态规则作正式盘后筛选，盘中只发布已完成小时的量价观察，收盘邮件读取同一正式快照；
                      sync_intraday_30f 非ST池原生30F回补/盘后缺口增量(逐日审计才记ok)+audit_intraday_30f 覆盖与60F合成对账；
                      digest_scheduler 调度 11:55 午间和18:00盘后两类邮件，分别保留回执
              reports/：scheduler 每日00:00及12:00触发 fetch，逐篇通过 sync 和 deduplicate 入库及去重；
                      morning_scheduler 每日北京时间 07:30 发送近 24 小时研报观点、原文出处和入库目录
              quant/：worker 管理持久队列；inputs 准备回测数据，backtests 运行固定对照，
-                     studies 按实验组织研究入口，威科夫系列归入 studies/wyckoff。
+                     studies 保存正式策略冻结依赖和独立核账入口。
                      全池60F研究由 inputs/v4_universe 冻结三周期，studies/v4_opportunity_mix 合并反转与回调订单；v4_exit_windows 比较盘前预留与分批止盈，v4_exit_replay 按冻结规则重放全池、主板和五指数，v4_portfolio_audit 独立核账。
-                     adaptive_volume_30f 研究 60F/30F 组合的大盘情绪、动态仓位与进出场，adaptive_holdout_30f 使用独立股票样本复验。
-                     实验口径、冻结声明和验证记录见 docs/agents/quant_backtesting.md
+                     正式规则与验证记录见 docs/agents/quant_release.md，个人工作台见 docs/agents/quant_backtesting.md
              diagnostics/：check_boundaries 检查分层，agent_trace 跟踪问答，smoke_mcp_* 验证 MCP
 jobs/        旧版导入、python -m 命令和已发布的直接脚本入口统一转发到 workflows
 tests/       Python 回归按 api、core、harness/mcp、workflows、skills、tools、storage 分组；

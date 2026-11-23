@@ -155,7 +155,7 @@ export default function SignalTracking({ revision, industries }) {
         {selected.follow_up.issue && <div className="trend-notice">{selected.follow_up.issue}</div>}
         {chartError && <div className="trend-notice error">{chartError}</div>}
         {detail?.issue && <div className="trend-notice">{detail.issue}，不能据此计算复权收益。</div>}
-        <div className="tracking-chart-canvas"><TrendChart data={detail?.data || EMPTY} stop={detail?.signal_close} stopLabel="首见日收盘" instrumentKey={`tracking:${chartIdentity}`} config={TRACKING} timeframe={timeframe} resetView={reset} focusSignal={focusSignal} />{chartBusy && <div className="tracking-loading">读取历史与后续K线…</div>}</div>
+        <div className="tracking-chart-canvas"><TrendChart data={detail?.data || EMPTY} stop={detail?.signal_close} stopLabel="首见日收盘" instrumentKey={`tracking:${chartIdentity}`} config={detail?.config || TRACKING} timeframe={timeframe} resetView={reset} focusSignal={focusSignal} />{chartBusy && <div className="tracking-loading">读取历史与后续K线…</div>}</div>
         <p className="tracking-original">首见时的筛选解释：{selected.reason}</p>
       </section>}
       <details className="tracking-method"><summary>合并规则、统计口径与快照信息</summary>

@@ -16,6 +16,7 @@ from core.local_state import read_json, write_json, file_lock
 from core.logger import get_logger
 from core.observability import observed, task_progress
 from workflows.market.collect_intraday import SLOTS
+from skills.trend.screen_version import is_release_config
 from skills.trend.intraday import mark_watch_entries, observe, rank_candidates
 from skills.trend.intraday_followup import apply_followup, build_followup
 from skills.trend.chart_history import stock_chart
@@ -88,8 +89,8 @@ def make_chart(row, snapshot, cutoff, daily_cutoff, folder):
         for field in ("open", "high", "low", "close", "ma8", "ma13", "ma21"):
             if candle.get(field) is not None:
                 candle[field] *= scale
-    if config.get("selection_mode") == "v4":
-        from skills.trend.v4_screen import chart, chart_config
+    if is_release_config(config):
+        from skills.trend.release_screen import chart, chart_config
         detail = chart(minute, code, cutoff, "60F", chart_config(config, row), None)
     else:
         native, di = adjust_prices(scan_daily_inputs([code], snapshot["metadata"]["start"], daily_cutoff))
@@ -161,14 +162,14 @@ def run(day, clock="11:30", wait=False, render_static=False):
             "source_snapshot_run_id": snapshot["run_id"], "collection_snapshot_run_id": manifest["snapshot_run_id"],
             "config": snapshot["metadata"]["config"],
             "strategy_version": snapshot.get("version"),
-            "score_scope": ("V4盘中观察按60F结构风险排序，原生30F与全池排名在盘后确认"
-                            if snapshot["metadata"]["config"].get("selection_mode") == "v4"
+            "score_scope": ("v1.0盘中观察按60F结构风险排序，原生30F与全池排名在盘后确认"
+                            if is_release_config(snapshot["metadata"]["config"])
                             else "盘中观察最高80分；未计完整日K确认20分，不等同盘后100分评分"),
             "universe": audit["total"], "collected": audit["complete"], "collection_failed": len(bad),
             "statuses": dict(Counter(r["status"] for r in results)), "data": candidates,
             "base_confirmations": confirmations, "base_confirmation_version": 1,
             **({"hourly_watches": watches, "hourly_watch_version": 1}
-               if snapshot["metadata"]["config"].get("selection_mode") == "v4" else {}),
+               if is_release_config(snapshot["metadata"]["config"]) else {}),
             "slots": [slot for slot in SLOTS if slot <= clock],
             "note": f"仅使用今天截至{clock}已收盘60F；日K背景截至上一完整日。eligible均为false，等待盘后复核。"}
         report["scan_status"] = {**dict.fromkeys(bad, "data_missing"),

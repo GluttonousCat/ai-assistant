@@ -9,6 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from core.logger import get_logger
 from tools.market.queries import query_intraday, stock_industries
+from skills.trend.screen_version import is_release_config
 from skills.trend.service import dashboard, freshness
 from skills.trend.chart_history import stock_chart as stock_detail
 from skills.trend.tracking import follow_up, follow_up_chart
@@ -108,11 +109,13 @@ async def trend_stock(
         .get("as_of", snapshot["as_of"])
     )
     config = snapshot["metadata"]["config"]
-    if config.get("selection_mode") == "v4":
+    if is_release_config(config):
         from tools.market.trend_data import load_dashboard
-        from skills.trend.v4_screen import chart_config
+        from skills.trend.release_screen import chart_config
         source = await asyncio.to_thread(load_dashboard, snapshot["run_id"], code=code)
-        config = chart_config(config, next(iter(source["data"]), {}))
+        if not source:
+            raise HTTPException(404, "该快照已不可用")
+        config = chart_config(config, next(iter(source["data"]), {}), snapshot["run_id"])
     return await asyncio.to_thread(
         stock_detail,
         code,

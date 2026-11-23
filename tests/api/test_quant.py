@@ -55,29 +55,11 @@ def test_unknown_result_and_invalid_pagination(monkeypatch):
     )
 
 
-def test_registry_contains_both_opportunities_and_combined_strategy():
+def test_official_catalog_exposes_only_the_released_strategy():
     rows = client().get("/api/v1/quant/strategies").json()["data"]
-    assert len(rows) == 15
-    swing = [r for r in rows if r.get("generation") == "v8"]
-    assert len(swing) == 3
-    assert all(r["execution_schedule"] == "after_close" for r in swing)
-    assert all(
-        r["trend_timeframe"] == "60F" and r["timeframes"] == ["1D"] for r in swing
-    )
-    reversal = next(r for r in rows if r["id"] == "mtf_reversal_v6")
-    assert reversal["entry_config"]["fresh_reversal"] is True
-    assert reversal["entry_config"]["reversal_cycle_reset"] is True
-    assert reversal["timeframes"] == ["1D"] and reversal["trend_timeframe"] == "60F"
-    assert all(
-        not r["entry_config"].get("fresh_reversal", False)
-        for r in rows
-        if r["id"] not in ("mtf_reversal_v6", "mtf_risk_v7")
-    )
-    current = [r for r in rows if r.get("generation") == "v5"]
-    assert len(current) == 3 and all(
-        r["timeframes"] == ["1D"] and r["trend_timeframe"] == "60F" for r in current
-    )
-    assert {r["family"] for r in rows} == {None, "trend_pullback", "base_rebound"}
+    assert [(row["id"], row["version"], row["timeframes"]) for row in rows] == [
+        ("dual_volume_release", "v1.0", ["60F"])
+    ]
 
 
 def test_detail_reads_only_requested_page(monkeypatch):

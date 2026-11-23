@@ -7,6 +7,7 @@ from functools import lru_cache
 import pandas as pd
 
 from core.logger import get_logger
+from skills.trend.screen_version import is_release_config
 from skills.trend import MIN_CANDIDATE_SCORE
 from skills.trend.base_confirmation import confirmation_today
 from skills.trend.intraday_followup import build_followup, visible_followup
@@ -123,6 +124,20 @@ def chart_at_snapshot(code, report, timeframe="60F", origin=None):
         # Native daily and minute bars share today's genuine ex-rights anchor.
         scale = float(frame.adj_factor.iloc[-1]) / float(minute.adj_factor.iloc[-1])
         frame[["open", "high", "low", "close"]] *= scale
+    if timeframe == "60F" and is_release_config(report.get("config") or {}):
+        from skills.trend.release_screen import chart as release_chart, chart_config, chart_evidence
+        from tools.market.trend_data import load_dashboard
+
+        source_id = report.get("source_snapshot_run_id")
+        snapshot = load_dashboard(source_id, code=code) if source_id else None
+        settings = dict(report["config"])
+        if snapshot and pd.Timestamp(snapshot["as_of"]) < cutoff.normalize():
+            settings = chart_config(settings, next(iter(snapshot["data"]), {}), source_id)
+        settings = chart_evidence(settings, code, str(cutoff))
+        detail = release_chart(frame, code, str(cutoff), timeframe, settings, None)
+        for bar in detail["data"]:
+            bar["tracking_signal"] = bool(origin) and pd.Timestamp(bar["bar_end"]) == pd.Timestamp(origin)
+        return {**detail, "config": report["config"], "run_id": report["run_id"], "daily_as_of": str(daily_cutoff)}
     for window in (8, 13, 21):
         frame[f"ma{window}"] = frame.close.rolling(window, min_periods=window).mean()
     if timeframe == "1D":
@@ -160,8 +175,8 @@ def observe(minute, daily, cutoff, daily_cutoff, config):
         return {"status": "data_missing", "issue": "60F或完整日K截止不符（含停牌/复牌）"}
     if pd.Timestamp(daily.bar_end.max()) >= pd.Timestamp(cutoff).normalize():
         raise ValueError("盘中观察只能使用此前已完成的日K背景")
-    if config.get("selection_mode") == "v4":
-        from skills.trend.v4_screen import observe_prefix
+    if is_release_config(config):
+        from skills.trend.release_screen import observe_prefix
         result = observe_prefix(minute, daily, cutoff)
         if (len(daily) >= 20 and daily.amount.tail(20).mean() >= 30_000_000
                 and _possible_breakout(minute, pd.Timestamp(cutoff))):

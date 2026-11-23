@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { CandlestickSeries, CrosshairMode, HistogramSeries, LineSeries, createChart, createSeriesMarkers } from 'lightweight-charts'
-import { boundedCache, captureView, chartMarkers, chartRows, restoreView, seriesUpdate } from './chartData'
+import { boundedCache, captureView, isReleaseMode, chartMarkers, chartRows, restoreView, seriesUpdate } from './chartData'
 import OpportunityBadge from './OpportunityBadge'
 import { opportunityFor } from './opportunities'
 
@@ -32,7 +32,7 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
   const frames = useRef(null)
   const [hover, setHover] = useState(null)
   const rows = useMemo(() => chartRows(data), [data])
-  const watches = useMemo(() => rows.filter((row) => row.replay_watch), [rows])
+  const watches = useMemo(() => rows.filter((row) => row.replay_watch || row.screen_marks?.length || row.reversal_ignition), [rows])
 
   // The canvas and series live for this component's lifetime, not per response.
   useEffect(() => {
@@ -162,15 +162,15 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
     }
   }
   return <>
-    {timeframe === '60F' && config?.selection_mode === 'v4' && watches.length > 0 &&
-      <label className="trend-history-range">定位量价观察 <select aria-label="定位历史60F观察" value="" onChange={(e) => {
+    {timeframe === '60F' && isReleaseMode(config?.selection_mode) && watches.length > 0 &&
+      <label className="trend-history-range">定位策略信号 <select aria-label="定位历史60F信号" value="" onChange={(e) => {
         const index = rows.findIndex((row) => row.time === Number(e.target.value))
         const state = api.current
         if (state && index >= 0) applyRange(state, { from: Math.max(0, index - 40), to: index + 12 }, () => api.current === state)
       }}>
         <option value="">选择信号时间</option>
         {watches.slice().reverse().map((row) => <option key={row.time} value={row.time}>
-          {timeLabel(row.time, timeframe)} · {row.replay_watch}
+          {timeLabel(row.time, timeframe)} · {[...(row.screen_marks || []).map((m) => `${m.replay ? '复盘' : m.stage.startsWith('回测') ? '' : '已发布'}${m.stage}`), row.replay_watch ? `复盘${row.replay_watch}` : ''].filter(Boolean).join(' / ') || '形态观察'}
         </option>)}
       </select></label>}
     {timeframe === '1D' && <div className="trend-history-range" role="group" aria-label="日K历史范围"><span>日K · 近5年可用历史</span><button onClick={() => showDays(63)}>近3月</button><button onClick={() => showDays(252)}>近1年</button><button onClick={() => showDays(rows.length)}>近5年</button></div>}
@@ -182,8 +182,8 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
       {active && <span className="trend-ohlc">{timeLabel(active.time, timeframe)}　开 {active.open.toFixed(2)}　高 {active.high.toFixed(2)}　低 {active.low.toFixed(2)}　收 {active.close.toFixed(2)}</span>}
       {active?.startup_count > 0 && ['early', 'dual'].includes(config?.selection_mode) && <span className="trend-legend-fast">{active.pattern_label || ''} · {active.setup_phase === 'pullback_resume' ? '回调再起，本轮' : '本段'}第 {active.startup_count} 阳 / {active.startup_age} 根K线</span>}
     </div>
-    {config?.selection_mode === 'v4' && timeframe === '1D' ? <div className="trend-signal-legend">切换到 60F 可查看 V4 形态起点</div> :
-      config?.selection_mode !== 'tracking' && <div className="trend-signal-legend" aria-label="信号类型图例"><OpportunityBadge value="trend_pullback" /><OpportunityBadge value="base_rebound" /><span>{config?.selection_mode === 'v4' ? 'V4 标记本次入选起点 · 复盘标记历史量价形态' : '箭头 / 方块为确认 · 圆点为观察 · 灰色为起势背景'}</span></div>}
+    {isReleaseMode(config?.selection_mode) && timeframe === '1D' ? <div className="trend-signal-legend">切换到 60F 可查看 v1.0 观察、入场候选与回测成交</div> :
+      config?.selection_mode !== 'tracking' && <div className="trend-signal-legend" aria-label="信号类型图例"><OpportunityBadge value="trend_pullback" /><OpportunityBadge value="base_rebound" /><span>{isReleaseMode(config?.selection_mode) ? '圆点为观察 · 方块为盘后入场候选 · 箭头为全池回测买卖' : '箭头 / 方块为确认 · 圆点为观察 · 灰色为起势背景'}</span></div>}
     <div ref={host} className="trend-chart" aria-label={`${timeframe === '1D' ? '日K' : '60分钟K线'}、均线及成交量，可拖动缩放`} />
   </>
 })

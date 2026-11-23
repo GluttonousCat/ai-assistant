@@ -14,7 +14,7 @@ from workflows.quant.studies.provenance import STUDY_MODULES  # noqa: E402
 
 
 _MOVED = {
-    **{f"jobs.{old}": current for old, current in STUDY_MODULES.items()},
+    **{f"jobs.{old}": current for old, current in STUDY_MODULES.items() if old in {"research_mainboard_60f", "research_tranches"}},
     "jobs.agent_trace_demo": "workflows.diagnostics.agent_trace",
     "jobs.annotate_trend_context": "workflows.market.annotate_trend_context",
     "jobs.backtest_mtf": "workflows.quant.backtests.mtf",

@@ -80,34 +80,9 @@ def test_later_controlled_pullback_remains_an_opportunity_with_its_own_round():
     assert not context.loc[context["rounds"].gt(1), "first"].any()
 
 
-def test_historical_scan_can_reuse_verified_cutoffs_but_not_skip_bar_checks(
-    monkeypatch,
-):
-    import pytest
-    from jobs import scan_trend
-
-    monkeypatch.setattr(
-        scan_trend,
-        "load_dashboard",
-        lambda *a: dict(
-            run_id="prior",
-            as_of="2026-11-12 15:00",
-            metadata=dict(data_latest="2026-11-12 15:00", factor_latest="2026-11-12"),
-        ),
-    )
-    monkeypatch.setattr(
-        scan_trend,
-        "scan_cutoffs",
-        lambda *a: pytest.fail("Should not rescan every historical table"),
-    )
-    monkeypatch.setattr(scan_trend, "scan_universe", lambda *a, **kw: [])
-    with pytest.raises(ValueError, match="成分股快照"):
-        scan_trend.scan("2026-11-12", CFG)
-
-
 def test_new_rules_notice_does_not_reinterpret_old_snapshots(monkeypatch):
     from skills.trend import service
-    from skills.trend.mtf import DUAL_VERSION
+    from skills.trend.release_screen import VERSION
 
     old = dict(
         version="60f-early-reversal-daily-entry-v6.1", data=[dict(eligible=False)]
@@ -115,7 +90,7 @@ def test_new_rules_notice_does_not_reinterpret_old_snapshots(monkeypatch):
     monkeypatch.setattr(service, "load_dashboard", lambda *a, **kw: old)
     monkeypatch.setattr(service, "refresh_freshness", lambda snapshot: {})
     latest = service.dashboard()
-    assert latest["latest_rules_version"] == DUAL_VERSION
+    assert latest["latest_rules_version"] == VERSION
     assert latest["version"] == old["version"] and latest["data"] == old["data"]
     assert "latest_rules_version" not in old
     assert "latest_rules_version" not in service.dashboard("historical-id")

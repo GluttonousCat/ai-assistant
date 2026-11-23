@@ -8,16 +8,16 @@ const bar = (time, close = 10) => ({ time, open: 10, high: 12, low: 9, close, vo
 test('replayed observations remain distinct from published hourly origins', () => {
   const rows = [{ ...bar(1), replay_watch: '放量突破' },
     { ...bar(2), reversal_ignition: true, pattern: 'base_rebound', replay_watch: '低位反转' }]
-  assert.deepEqual(chartMarkers(rows, 'v4', '60F').map((m) => m.text), ['复盘 · 放量突破', 'V4 · 底部反转 · 观察'])
+  assert.deepEqual(chartMarkers(rows, 'v4', '60F').map((m) => m.text), ['复盘 · 放量突破', 'v1.0 · 底部反转 · 观察', '复盘 · 低位反转'])
   assert.deepEqual(chartMarkers(rows, 'v4', '1D'), [])
 })
 
-test('V4 draws frozen hourly origins with their family and version only on the hourly screen', () => {
+test('v1.0 draws frozen hourly origins with their family and version only on the hourly screen', () => {
   const rows = [bar(1), { ...bar(2), pattern: 'trend_pullback', reversal_ignition: true },
     { ...bar(3), pattern: 'base_rebound', reversal_ignition: true }]
   const markers = chartMarkers(rows, 'v4', '60F')
   assert.deepEqual(markers.map((m) => [m.time, m.text, m.shape]), [
-    [2, 'V4 · 趋势回调 · 观察', 'circle'], [3, 'V4 · 底部反转 · 观察', 'circle'],
+    [2, 'v1.0 · 趋势回调 · 观察', 'circle'], [3, 'v1.0 · 底部反转 · 观察', 'circle'],
   ])
   assert.deepEqual(chartMarkers(rows, 'v4', '1D'), [])
   assert.deepEqual(chartMarkers(rows, 'mtf', '60F', false), [])
@@ -135,4 +135,12 @@ test('a local reversal inside a daily advance is annotated as a pullback, preser
   assert.equal(marker.text, '趋势回调 · 局部反转观察')
   assert.equal(row.pattern, 'base_rebound')
   assert.equal(opportunityFor({ ...row, context_pattern: '' }).key, 'base_rebound')
+})
+
+test('official watch, entry and fills coexist on one hourly candle', () => {
+  const family = 'trend_pullback'
+  const row = { time: 1, screen_marks: ['形态观察', '入场候选', '回测买入', '回测卖出'].map(stage => ({ family, stage })), replay_watch: '首次缩量回踩' }
+  assert.deepEqual(chartMarkers([row], 'dual_volume', '60F').map(m => m.shape),
+    ['circle', 'square', 'arrowUp', 'arrowDown', 'circle'])
+  assert.deepEqual(chartMarkers([row], 'dual_volume', '1D'), [])
 })

@@ -24,6 +24,10 @@ def load_dashboard(run_id=None, include_rows=True, *, min_numeric_score=None, co
     return repository.latest_snapshot(run_id, include_rows, min_numeric_score=min_numeric_score, code=code)
 
 
+def published_chart_events(run_id, code):
+    return repository.published_chart_events(run_id, code)
+
+
 def digest_stock_context(codes, trade_date):
     return repository.digest_stock_context(codes, trade_date)
 
