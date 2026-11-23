@@ -44,6 +44,7 @@ workflows/   常驻服务、数据流程、离线研究与自检，按职责分�
                      morning_scheduler 每日北京时间 07:30 发送近 24 小时研报观点、原文出处和入库目录
              quant/：worker 管理持久队列；inputs 准备回测数据，backtests 运行固定对照，
                      studies 按实验组织研究入口，威科夫系列归入 studies/wyckoff。
+                     全池60F研究由 inputs/v4_universe 冻结三周期，studies/v4_opportunity_mix 合并反转与回调订单；v4_exit_windows 比较盘前预留与分批止盈，v4_exit_replay 按冻结规则重放全池、主板和五指数，v4_portfolio_audit 独立核账。
                      adaptive_volume_30f 研究 60F/30F 组合的大盘情绪、动态仓位与进出场，adaptive_holdout_30f 使用独立股票样本复验。
                      实验口径、冻结声明和验证记录见 docs/agents/quant_backtesting.md
              diagnostics/：check_boundaries 检查分层，agent_trace 跟踪问答，smoke_mcp_* 验证 MCP

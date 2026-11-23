@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from skills.quant.adaptive_policy import fixed_policy
-from skills.quant.adaptive_tranches import simulate_adaptive
+from skills.quant.adaptive_tranches import AdaptiveTape, simulate_adaptive
 from skills.quant.tranche_engine import simulate
 from tests.skills.quant.test_tranches import config, fixture
 
@@ -18,6 +18,39 @@ def run(prices, changes=None, stock_edit=None):
     if stock_edit:
         stock_edit(stock)
     return simulate_adaptive([stock], days, plans, config()), days
+
+
+def test_cached_replay_requires_the_same_quote_series():
+    stock, clock = fixture([10, 10.01, 10.02, 10.03])
+    plans = dict.fromkeys(clock.normalize(), fixed_policy())
+    tape = AdaptiveTape([stock], clock)
+    empty = replace(stock, signals=[])
+    assert simulate_adaptive(
+        [empty], clock, plans, config(), tape=tape
+    ) == simulate_adaptive([empty], clock, plans, config())
+    assert simulate_adaptive(
+        [stock], clock, plans, config(), tape=tape
+    ) == simulate_adaptive([stock], clock, plans, config())
+    with pytest.raises(ValueError, match="quotes"):
+        simulate_adaptive(
+            [replace(stock, data=dict(stock.data))], clock, plans, config(), tape=tape
+        )
+
+
+def test_star_market_requires_two_hundred_shares_for_opening_and_partial_sale():
+    stock, clock = fixture([10, 10, 10, 10, 10])
+    stock = replace(stock, code="688001.SH")
+    cfg = config()
+    plans = dict.fromkeys(clock.normalize(), fixed_policy())
+    for weight in (0.003, 0.005):
+        small = replace(cfg, base=replace(cfg.base, position_weight=weight))
+        plans[clock[1].normalize()] = replace(fixed_policy(), exposure_cap=0.0005)
+        result = simulate_adaptive([stock], clock, plans, small)
+        if weight == 0.003:
+            assert result["metrics"]["buy_fills"] == 0
+        else:
+            fills = result["trades"][0]["fills"]
+            assert [f["quantity"] for f in fills] == [200, 200]
 
 
 def test_fixed_execution_matches_reference_cash_and_fills_and_keeps_partial_costs():

@@ -5,3 +5,5 @@ workflows/quant/backtests/mtf.py text eol=lf
 workflows/quant/inputs/adaptive_volume.py text eol=lf
 skills/quant/adaptive_policy.py text eol=lf
 skills/quant/adaptive_tranches.py text eol=lf
+skills/quant/v4_*.py text eol=lf
+workflows/quant/inputs/v4_*.py text eol=lf

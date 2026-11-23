@@ -11,6 +11,10 @@ from skills.quant.metrics import summarize
 from skills.quant.tranches import Inventory, TrancheConfig
 
 
+def _minimum_order(code):
+    return 200 if code.startswith(("688", "689")) and code.endswith(".SH") else 100
+
+
 @dataclass
 class _Campaign:
     signal: dict
@@ -107,6 +111,9 @@ def _fill_buy(
         audit["entry_missing_limit_or_bar"] += 1
         return 0
     raw = d["open"][i] * (1 + base.slippage)
+    if d["open"][i] < d["down_limit"][i] - 1e-8:
+        audit["open_outside_price_limits"] += 1
+        return 0
     if raw >= d["up_limit"][i] - 1e-8:
         audit["entry_limit_up_rejected"] += 1
         return 0
@@ -147,13 +154,14 @@ def _fill_buy(
         )
         * 100
     )
-    while quantity >= 100:
+    minimum = _minimum_order(stock.code)
+    while quantity >= minimum:
         value = quantity * raw
         fee = base.fee(value)
         if value + fee <= budget + 1e-8 and value * risk + fee <= risk_room + 1e-8:
             break
         quantity -= 100
-    if quantity < 100:
+    if quantity < minimum:
         audit["cash_risk_cap_or_lot_rejected"] += 1
         return 0
     units = quantity / scale
@@ -192,6 +200,9 @@ def _fill_sell(p, stock, i, when, policy, decision_time, base, audit):
         audit["exit_missing_limit_or_bar"] += 1
         return 0
     raw = d["open"][i] * (1 - base.slippage)
+    if np.isfinite(d["up_limit"][i]) and d["open"][i] > d["up_limit"][i] + 1e-8:
+        audit["open_outside_price_limits"] += 1
+        return 0
     limit = d["down_limit"][i]
     if d["open"][i] <= limit + 1e-8 or raw < limit - 1e-8:
         audit["exit_limit_down_deferred"] += 1
@@ -207,14 +218,18 @@ def _fill_sell(p, stock, i, when, policy, decision_time, base, audit):
     available = inv.available(when.date())
     desired = max(0, inv.units - p.sell_to)
     capacity = floor(d["volume"][i - 1] * base.participation / 100) * 100 / scale
+    minimum = _minimum_order(stock.code) / scale
     units = min(available, capacity, desired)
     # Market trims round up to reach the cap; staged profit orders round down.
-    if p.sell_reason == "market_exposure_trim" and min(available, capacity) >= desired:
-        units = min(
-            available, capacity, ceil(units * scale / 100 - 1e-10) * 100 / scale
+    if p.sell_reason == "market_exposure_trim" and desired > 0:
+        desired = min(
+            inv.units, max(minimum, ceil(desired * scale / 100 - 1e-10) * 100 / scale)
         )
+        units = min(available, capacity, desired)
     if units < inv.units - 1e-8:
         units = floor((units * scale + 1e-8) / 100) * 100 / scale
+        if units < minimum - 1e-8:
+            units = 0
     if units <= 1e-10:
         if capacity + 1e-8 < desired:
             audit["exit_participation_deferred"] += 1
@@ -319,15 +334,47 @@ def _cap_positions(positions, nav, cap, step, audit):
             audit["market_trim_orders"] += 1
 
 
-def _positions_index(series, clock, audit):
-    orders = defaultdict(list)
+class AdaptiveTape:
+    """Validate an immutable quote panel once when replaying different signal lists."""
+
+    def __init__(self, series, timeline):
+        self.clock = pd.DatetimeIndex(timeline)
+        self.rows, self.steps = _quote_indexes(series, self.clock)
+        self.quotes = {s.code: (s.times, s.data) for s in series}
+
+    def orders(self, series, clock, audit):
+        if not self.clock.equals(clock):
+            raise ValueError("Prepared quote calendar differs from the replay")
+        orders = defaultdict(list)
+        for stock in series:
+            times, data = self.quotes[stock.code]
+            if times is not stock.times or data is not stock.data:
+                raise ValueError("Prepared quotes must be shared across signal trials")
+            mapping = self.steps[stock.code]
+            for signal in stock.signals:
+                if not signal["preferred"]:
+                    continue
+                i = signal["i"]
+                if not 0 <= i < len(mapping):
+                    raise ValueError("Signal does not map to its stock session")
+                audit["signals"] += 1
+                if i + 1 < len(mapping) and mapping[i + 1] == mapping[i] + 1:
+                    orders[mapping[i + 1]].append((stock.code, signal))
+                else:
+                    audit["no_next_bar"] += 1
+        return orders
+
+
+def _quote_indexes(series, clock):
     rows = {}
+    steps = {}
     for stock in series:
         mapping = clock.get_indexer(stock.times)
         if (mapping < 0).any() or np.any(np.diff(mapping) <= 0) or stock.code in rows:
             raise ValueError("Duplicate stock or unaligned stock sessions")
         rows[stock.code] = np.full(len(clock), -1, dtype=int)
         rows[stock.code][mapping] = np.arange(len(mapping))
+        steps[stock.code] = mapping
         for k in ("open", "high", "low", "close"):
             if not np.allclose(
                 stock.data[k] * stock.data["scale"],
@@ -336,16 +383,7 @@ def _positions_index(series, clock, audit):
                 atol=1e-8,
             ):
                 raise ValueError("Execution and adjusted prices disagree")
-        for signal in stock.signals:
-            if not signal["preferred"]:
-                continue
-            i = signal["i"]
-            audit["signals"] += 1
-            if i + 1 < len(mapping) and mapping[i + 1] == mapping[i] + 1:
-                orders[mapping[i + 1]].append((stock.code, signal))
-            else:
-                audit["no_next_bar"] += 1
-    return rows, orders
+    return rows, steps
 
 
 def _report_position(p, stock):
@@ -390,7 +428,7 @@ def _report_position(p, stock):
     return item
 
 
-def simulate_adaptive(series, timeline, plans, cfg=TrancheConfig()):
+def simulate_adaptive(series, timeline, plans, cfg=TrancheConfig(), *, tape=None):
     """Match close decisions next open. Policy keys are normalized decision sessions."""
     clock = pd.DatetimeIndex(timeline)
     if (
@@ -404,7 +442,11 @@ def simulate_adaptive(series, timeline, plans, cfg=TrancheConfig()):
     policies = [plans[day] for day in clock.normalize()]
     audit = Counter()
     stocks = {s.code: s for s in series}
-    rows, orders = _positions_index(series, clock, audit)
+    if len(stocks) != len(series):
+        raise ValueError("Duplicate stock in signal trial")
+    if tape is None:
+        tape = AdaptiveTape(series, clock)
+    rows, orders = tape.rows, tape.orders(series, clock, audit)
     cash = cfg.base.initial_cash
     positions, trades, equity, consumed = {}, [], [], set()
     for step, end in enumerate(clock):
@@ -508,7 +550,7 @@ def simulate_adaptive(series, timeline, plans, cfg=TrancheConfig()):
         sell_fills=audit["sell_fills"],
     )
     return dict(
-        execution_version="adaptive-tranches-next-open-v1",
+        execution_version="adaptive-tranches-board-lots-v2",
         config=asdict(cfg),
         metrics=metrics,
         equity=equity,
