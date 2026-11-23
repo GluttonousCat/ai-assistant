@@ -153,20 +153,11 @@ def _scan_batch(batch, start, cutoff, cfg, daily_cutoff=None):
 
 def scan(
     as_of: str | None = None,
-    cfg: TrendConfig | MtfConfig | None = None,
+    cfg: TrendConfig | MtfConfig = TrendConfig(),
     workers: int = 2,
     batch_size: int = 100,
     progress=None,
 ):
-    if cfg is None:
-        from tools.market.refresh_clock import expected_date
-        from workflows.market.v4_screen import scan as scan_v4
-
-        latest_day = expected_date()
-        target = datetime.fromisoformat(as_of).date() if as_of else latest_day
-        if not target or not latest_day or target > latest_day:
-            raise ValueError("V4需要完整的盘后行情")
-        return scan_v4(target, progress)
     if type(batch_size) is not int or not 1 <= batch_size <= 100:
         raise ValueError("batch_size必须为1到100")
     now = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
