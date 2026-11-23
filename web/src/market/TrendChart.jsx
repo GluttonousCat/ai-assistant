@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { CandlestickSeries, CrosshairMode, HistogramSeries, LineSeries, createChart, createSeriesMarkers } from 'lightweight-charts'
-import { boundedCache, captureView, chartRows, restoreView, seriesUpdate, signalMarkers } from './chartData'
+import { boundedCache, captureView, chartMarkers, chartRows, restoreView, seriesUpdate } from './chartData'
 import OpportunityBadge from './OpportunityBadge'
 import { opportunityFor } from './opportunities'
 
@@ -124,9 +124,7 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
   }, [timeframe])
 
   useEffect(() => {
-    const mtf = config?.selection_mode === 'mtf'
-    const tracked = rows.filter((r) => r.tracking_signal).map((r) => ({ time: r.time, position: 'aboveBar', shape: 'arrowDown', color: '#dfb671', text: referenceLabel }))
-    api.current.markers.setMarkers(config?.selection_mode === 'tracking' ? tracked : (mtf ? timeframe === '1D' || config?.fresh_reversal : ['early', 'dual'].includes(config?.selection_mode)) ? signalMarkers(rows, { dailyEntry: mtf }) : [])
+    api.current.markers.setMarkers(chartMarkers(rows, config?.selection_mode, timeframe, config?.fresh_reversal, referenceLabel))
   }, [rows, config?.selection_mode, config?.fresh_reversal, timeframe, referenceLabel])
 
   useEffect(() => {
@@ -172,7 +170,8 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
       {active && <span className="trend-ohlc">{timeLabel(active.time, timeframe)}　开 {active.open.toFixed(2)}　高 {active.high.toFixed(2)}　低 {active.low.toFixed(2)}　收 {active.close.toFixed(2)}</span>}
       {active?.startup_count > 0 && ['early', 'dual'].includes(config?.selection_mode) && <span className="trend-legend-fast">{active.pattern_label || ''} · {active.setup_phase === 'pullback_resume' ? '回调再起，本轮' : '本段'}第 {active.startup_count} 阳 / {active.startup_age} 根K线</span>}
     </div>
-    {config?.selection_mode !== 'tracking' && <div className="trend-signal-legend" aria-label="信号类型图例"><OpportunityBadge value="trend_pullback" /><OpportunityBadge value="base_rebound" /><span>箭头 / 方块为确认 · 圆点为观察 · 灰色为起势背景</span></div>}
+    {config?.selection_mode === 'v4' && timeframe === '1D' ? <div className="trend-signal-legend">切换到 60F 可查看 V4 形态起点</div> :
+      config?.selection_mode !== 'tracking' && <div className="trend-signal-legend" aria-label="信号类型图例"><OpportunityBadge value="trend_pullback" /><OpportunityBadge value="base_rebound" /><span>{config?.selection_mode === 'v4' ? '圆点标记本次观察的60F形态起点' : '箭头 / 方块为确认 · 圆点为观察 · 灰色为起势背景'}</span></div>}
     <div ref={host} className="trend-chart" aria-label={`${timeframe === '1D' ? '日K' : '60分钟K线'}、均线及成交量，可拖动缩放`} />
   </>
 })

@@ -1,9 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { boundedCache, captureView, chartRows, restoreView, seriesUpdate, signalMarkers } from './chartData.js'
+import { boundedCache, captureView, chartMarkers, chartRows, restoreView, seriesUpdate, signalMarkers } from './chartData.js'
 import { opportunityFor } from './opportunities.js'
 
 const bar = (time, close = 10) => ({ time, open: 10, high: 12, low: 9, close, volume: 100, ma13: 10, ma21: null })
+
+test('V4 draws frozen hourly origins with their family and version only on the hourly screen', () => {
+  const rows = [bar(1), { ...bar(2), pattern: 'trend_pullback', reversal_ignition: true },
+    { ...bar(3), pattern: 'base_rebound', reversal_ignition: true }]
+  const markers = chartMarkers(rows, 'v4', '60F')
+  assert.deepEqual(markers.map((m) => [m.time, m.text, m.shape]), [
+    [2, 'V4 · 趋势回调 · 观察', 'circle'], [3, 'V4 · 底部反转 · 观察', 'circle'],
+  ])
+  assert.deepEqual(chartMarkers(rows, 'v4', '1D'), [])
+  assert.deepEqual(chartMarkers(rows, 'mtf', '60F', false), [])
+  assert.equal(chartMarkers(rows, 'mtf', '60F', true)[0].text, '趋势回调 · 观察')
+  assert.equal(chartMarkers([{ ...bar(1), tracking_signal: true }], 'tracking', '1D', false, '入选日')[0].text, '入选日')
+})
 
 test('multi-timeframe entries are labeled as daily entries rather than a candle count', () => {
   assert.equal(signalMarkers([{time:1,eligible:true}], {dailyEntry:true})[0].text,'日K入场')

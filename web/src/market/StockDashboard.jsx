@@ -191,7 +191,7 @@ export default function StockDashboard({ user }) {
               </div>
             </div>
             {chartError && !!detail?.data.length && <div className="trend-notice" role="alert">K线更新失败：{chartError}，当前保留上次数据。<button className="btn ghost" onClick={() => setChartRevision((v) => v + 1)}>重试</button></div>}
-            <div className="trend-chart-foot"><span>{chartTimeframe === '1D' ? '原生日K' : '60分钟'} · {detail?.price_basis === 'forward_asof' ? '前复权（截至所选日期，含除权除息调整）' : '原始价格'} · 成交量：股</span><span>{mtfMode ? 'M8/M13/M21 · 60F判断趋势，日K标注入场' : `图表 M8/13/21 · 策略 EMA${meta.config.fast}/${meta.config.slow} · 信号按图中周期标记`}</span></div>
+            <div className="trend-chart-foot"><span>{chartTimeframe === '1D' ? '原生日K' : '60分钟'} · {detail?.price_basis === 'forward_asof' ? '前复权（截至所选日期，含除权除息调整）' : '原始价格'} · 成交量：股</span><span>{v4Mode ? 'M8/M13/M21 · 信号源自60F' : mtfMode ? 'M8/M13/M21 · 60F判断趋势，日K标注入场' : `图表 M8/13/21 · 策略 EMA${meta.config.fast}/${meta.config.slow} · 信号按图中周期标记`}</span></div>
             {detail?.issue && <div className="trend-notice">{detail.issue}，展示原始行情，不据此生成趋势候选。</div>}
             {detail?.version_notice && <div className="trend-notice">{detail.version_notice}</div>}
             <div className="trend-check-title"><h3>{mtfMode ? '日K' : '60F'} · 为什么{selected.eligible ? '入选' : '未入选'}</h3><span>质量分用于排序，不代表胜率</span></div>

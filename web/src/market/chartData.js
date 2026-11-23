@@ -23,6 +23,25 @@ export function signalMarkers(rows, { dailyEntry = false } = {}) {
   })
 }
 
+export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabel) {
+  switch (mode) {
+    case 'tracking':
+      return rows.filter((r) => r.tracking_signal).map((r) => ({
+        time: r.time, position: 'aboveBar', shape: 'arrowDown', color: '#dfb671', text: referenceLabel,
+      }))
+    case 'v4':
+      if (timeframe !== '60F') return []
+      return signalMarkers(rows).map((marker) => ({ ...marker, text: `V4 · ${marker.text}` }))
+    case 'mtf':
+      return timeframe === '1D' || freshReversal ? signalMarkers(rows, { dailyEntry: true }) : []
+    case 'early':
+    case 'dual':
+      return signalMarkers(rows)
+    default:
+      return []
+  }
+}
+
 export function chartRows(data) {
   const byTime = new Map()
   for (const item of data || []) {
