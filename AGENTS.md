@@ -2,7 +2,7 @@
 
 > 本文件是给 AI Agent（及新成员）的**项目第一入口**。读完本文件即可建立全局认知，
 > 再按需深入 `docs/` 对应模块文档。人类同事请从 [docs/README.md](docs/README.md) 进。
-> 更新：2026-11-19
+> 更新：2026-11-23
 
 ## 1. 项目是什么
 
@@ -44,6 +44,7 @@ workflows/   常驻服务、数据流程、离线研究与自检，按职责分�
                      morning_scheduler 每日北京时间 07:30 发送近 24 小时研报观点、原文出处和入库目录
              quant/：worker 管理持久队列；inputs 准备回测数据，backtests 运行固定对照，
                      studies 按实验组织研究入口，威科夫系列归入 studies/wyckoff。
+                     adaptive_volume_30f 研究 60F/30F 组合的大盘情绪、动态仓位与进出场，adaptive_holdout_30f 使用独立股票样本复验。
                      实验口径、冻结声明和验证记录见 docs/agents/quant_backtesting.md
              diagnostics/：check_boundaries 检查分层，agent_trace 跟踪问答，smoke_mcp_* 验证 MCP
 jobs/        旧版导入、python -m 命令和已发布的直接脚本入口统一转发到 workflows
