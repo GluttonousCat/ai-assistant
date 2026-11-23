@@ -38,6 +38,7 @@ workflows/   常驻服务、数据流程、离线研究与自检，按职责分�
              runtime/：lifecycle 组合依赖、operations 注入后台接口、scheduled_task 统一启停，另有独立哨兵和企微桥接
              market/：daily_scheduler 交易日17点增量与失败重试；intraday_scheduler 四轮收盘120秒后采集；
                      refresh/collect_intraday/scan_intraday/scan_trend 负责回补、逐股审计与原子发布；
+                     v4_screen 复用量化端冻结的双形态规则作正式盘后筛选，盘中只发布已完成小时的量价观察，收盘邮件读取同一正式快照；
                      sync_intraday_30f 非ST池原生30F回补/盘后缺口增量(逐日审计才记ok)+audit_intraday_30f 覆盖与60F合成对账；
                      digest_scheduler 调度 11:55 午间和18:00盘后两类邮件，分别保留回执
              reports/：scheduler 每日00:00及12:00触发 fetch，逐篇通过 sync 和 deduplicate 入库及去重；

@@ -158,6 +158,16 @@ def observe(minute, daily, cutoff, daily_cutoff, config):
         return {"status": "data_missing", "issue": "60F或完整日K截止不符（含停牌/复牌）"}
     if pd.Timestamp(daily.bar_end.max()) >= pd.Timestamp(cutoff).normalize():
         raise ValueError("盘中观察只能使用此前已完成的日K背景")
+    if config.get("selection_mode") == "v4":
+        from skills.trend.v4_screen import observe_prefix
+        result = observe_prefix(minute, daily, cutoff)
+        if (len(daily) >= 20 and daily.amount.tail(20).mean() >= 30_000_000
+                and _possible_breakout(minute, pd.Timestamp(cutoff))):
+            cfg = MtfConfig(fresh_reversal=True, reversal_cycle_reset=True)
+            event = confirmation_today(minute_context(minute, cfg), cfg)
+            if event:
+                result["base_confirmation"] = event
+        return result
     cfg = MtfConfig(**config)
     liquidity = float(daily.amount.tail(20).mean()) if len(daily) >= 20 else 0.
     check_confirmation = (cfg.fresh_reversal and liquidity >= cfg.min_daily_amount

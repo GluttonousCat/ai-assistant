@@ -1,0 +1,226 @@
+"""Publish the close-of-session signal list from the fixed dual-setup V4 rules."""
+
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict, replace
+
+import pandas as pd
+
+from core.config import get_config
+from core.local_state import read_json
+from skills.quant.v4_bid_curve import declare_limits
+from skills.quant.v4_native_patterns import native_orders
+from skills.trend import MIN_CANDIDATE_SCORE
+from skills.trend.v4_screen import LABELS, VERSION
+from skills.trend.volume_trend import _market_state
+from tools.market.backtest_data import input_dates, quotes
+from tools.market.trend_data import scan_universe
+from tools.market.universe import risk_name
+from workflows.quant.inputs.v4_context import build_v4_context, load_v4_context
+from workflows.quant.inputs.v4_features import load_features, prepare_stock
+from workflows.quant.inputs.v4_native_events import include_native
+from workflows.quant.inputs.v4_universe import START, WARMUP, _context
+from workflows.quant.studies.v4_bid_curve import _curve
+from workflows.quant.studies.v4_exit_windows import MIXES, exit_terms
+from workflows.quant.studies.v4_opportunity_mix import MixAccount
+from workflows.quant.studies.volume_trend_30f import PLAN
+
+
+LANES = {
+    "sector": "行业领先",
+    "peer": "同行相对强度",
+    "gap": "深跌缺口承接",
+    "steps": "阶梯缩量回调",
+}
+
+
+def _batch(args):
+    members, end, market, days = args
+    get_config()
+    codes = [m["ts_code"] for m in members]
+    frames = {
+        period: quotes(codes, START, end, period) for period in ("1D", "60F", "30F")
+    }
+    counts = {}
+    for period, frame in frames.items():
+        on_day = (
+            pd.to_datetime(frame.bar_end).dt.normalize().eq(pd.Timestamp(end))
+            if not frame.empty
+            else []
+        )
+        counts[period] = (
+            frame.loc[on_day, "ts_code"].value_counts()
+            if not frame.empty
+            else pd.Series(dtype=int)
+        )
+    for period, expected in (("30F", 8), ("60F", 4)):
+        if (
+            not counts[period]
+            .reindex(counts["1D"].index, fill_value=0)
+            .eq(expected)
+            .all()
+        ):
+            raise ValueError(f"目标日 {period} 原生行情缺根，等待采集重试")
+    grouped = {
+        p: dict(tuple(frame.groupby("ts_code"))) if not frame.empty else {}
+        for p, frame in frames.items()
+    }
+    stocks, issues = [], {}
+    for m in members:
+        code = m["ts_code"]
+        if not all(code in groups for groups in grouped.values()):
+            issues[code] = "缺少原生行情"
+            continue
+        raw = {p: groups[code] for p, groups in grouped.items()}
+        stock, issue = prepare_stock(m, raw, market, days)
+        if issue:
+            issues[code] = issue
+            continue
+        stocks.append(stock)
+    if stocks:
+        dates = pd.DatetimeIndex(days)
+        orders = native_orders(
+            stocks, frames, dates, _market_state(pd.Series(dates), market)
+        )
+        stocks = [replace(s, signals=[*s.signals, *orders[s.code]]) for s in stocks]
+    return stocks, issues
+
+
+def inputs(end, members, progress, panel):
+    if panel is not None:
+        manifest = read_json(panel / "manifest.json", strict=True)
+
+        def identity(rows):
+            return {r["ts_code"]: (r["name"], r["industry"], r["board"]) for r in rows}
+
+        if manifest["end"] != end or identity(manifest["members"]) != identity(members):
+            raise ValueError("Frozen replay panel differs from today's stock universe")
+        stocks, issues = load_features(panel)
+        stocks, _ = include_native(stocks, panel)
+        return stocks, issues, load_v4_context(panel)
+    dates, _, daily = input_dates(WARMUP, end)
+    days = [d for d in dates if str(d) >= START]
+    if not days or str(days[-1]) != end or days[-1] not in daily:
+        raise ValueError("缺少目标交易日日线")
+    payload, _ = _context(None, days, dates, end, None)
+    ctx = build_v4_context(payload)
+    if ctx.policies[pd.Timestamp(end)].state == "unknown":
+        raise ValueError("目标日指数或市场情绪数据不完整")
+    tasks = (
+        (members[i : i + 32], end, payload["market"], days)
+        for i in range(0, len(members), 32)
+    )
+    stocks, issues = [], {}
+    with ProcessPoolExecutor(max_workers=6) as pool:
+        for batch, excluded in pool.map(_batch, tasks):
+            stocks.extend(batch)
+            issues.update(excluded)
+            if progress:
+                progress(len(stocks) + len(issues), len(members))
+    return stocks, issues, ctx
+
+
+def scan(target, progress=None, panel=None):
+    end = target.isoformat()
+    members = sorted(
+        (m for m in scan_universe(end, listed=True) if not risk_name(m["name"])),
+        key=lambda m: m["ts_code"],
+    )
+    if not members or not all(m.get("observed_at") for m in members):
+        raise ValueError("目标日的非ST上市股票池缺失")
+    stocks, issues, ctx = inputs(end, members, progress, panel)
+    if (
+        not stocks
+        or len(stocks) + len(issues) != len(members)
+        or str(ctx.clock[-1].date()) != end
+    ):
+        raise ValueError("V4行情覆盖或截止日不一致")
+    policy_ctx, _ = exit_terms(ctx, "keep_tail", PLAN)
+    day = pd.Timestamp(end)
+    policy = policy_ctx.policies[day]
+    selected = MixAccount(stocks, ctx, members).signals(MIXES[3])
+    selected = declare_limits(selected, ctx.policies, _curve("moderate_discount"))
+    signals = []
+    for s in selected:
+        for sig in reversed(s.signals):
+            i = sig["i"]
+            if s.times[i].normalize() == day and sig["preferred"]:
+                signals.append((s, sig))
+                break
+    signals.sort(key=lambda pair: (-pair[1]["score"], pair[0].code))
+    stamp = str(ctx.clock[-1])
+    rows = {
+        m["ts_code"]: {
+            **m,
+            "observed_at": str(m["observed_at"]),
+            "membership_date": str(m["membership_date"]),
+            "state": "数据不足" if m["ts_code"] in issues else "未入选",
+            "reason": issues.get(m["ts_code"], ""),
+            "eligible": False,
+            "setup_watch": False,
+            "score": 0,
+            "checks": [],
+        }
+        for m in members
+    }
+    for rank, (stock, sig) in enumerate(signals):
+        i, evidence = sig["i"], sig["evidence"]
+        scale = stock.data["scale"][i]
+        close = float(stock.data["adjusted_close"][i] / scale)
+        stop = float(sig["stop"] / scale)
+        family = sig["family"]
+        allowed = policy.risk_multiplier > 0
+        state = "次日开盘待核价" if allowed else "市场暂停新仓"
+        reason = f"{LABELS[family]} · {LANES[evidence['opportunity_lane']]} · {state}"
+        bid = evidence.get("declared_auction_limit")
+        if bid is not None:
+            reason += f"，预挂上限 {bid:.2f} 元"
+        rows[stock.code].update(
+            state=state,
+            eligible=allowed,
+            setup_watch=True,
+            bar_end=stamp,
+            pattern=family,
+            pattern_label=LABELS[family],
+            reason=reason,
+            opportunity_rank=rank + 1,
+            score=round(
+                100 - (100 - MIN_CANDIDATE_SCORE) * rank / max(1, len(signals) - 1), 2
+            ),
+            trend60=dict(
+                origin=sig["leg"], ready=allowed, fresh=True, state=LABELS[family]
+            ),
+            stop_price=stop,
+            risk_pct=100 * (1 - stop / close),
+            metrics={"close": close},
+            auction_limit=bid,
+            max_entry_risk_pct=policy.max_entry_risk_pct,
+            evidence=evidence,
+        )
+    eligible = sum(r["eligible"] for r in rows.values())
+    states = dict(Counter(r["state"] for r in rows.values()))
+    stats = dict(
+        as_of=stamp,
+        data_latest=stamp,
+        universe=len(rows),
+        eligible=eligible,
+        states=states,
+    )
+    metadata = dict(
+        **stats,
+        config=dict(selection_mode="v4", risk_setups=True),
+        start=START,
+        factor_latest=end,
+        price_basis="forward_asof",
+        tracking_min_score=MIN_CANDIDATE_SCORE,
+        strategy_version=VERSION,
+        market_policy=asdict(policy),
+        opportunity_watch=len(signals),
+        boards=dict(Counter(m["board"] for m in members)),
+        timeframes={"1D": stats, "60F": stats},
+        opportunity_patterns=dict(
+            Counter(r["pattern"] for r in rows.values() if r["eligible"])
+        ),
+        method="60F双形态、原生30F、行业与市场情绪。分数表示当日候选优先级，次日开盘仍须核验价格、仓位和可成交性。",
+    )
+    return stamp, metadata, list(rows.values())

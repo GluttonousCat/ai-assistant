@@ -444,7 +444,7 @@ API：`GET /api/v1/quant/strategies`、`GET /api/v1/quant/backtests`、
 
 用 `python -m workflows.quant.studies.v4_benchmark_chart <面板目录> <含summary_v2.json的报告目录>` 生成 `hs300_comparison.png`。每个账户各自按交易日对齐面板中的沪深 300 收盘价，首日归零，使用价格指数口径（不含分红）。1 月 5 日至 11 月 20 日策略与指数分别为 +8.9759% 和 −16.1768%，7 月 1 日独立启动至 11 月 20 日分别为 −0.0430% 和 −20.2544%。
 
-复算用 `python -m workflows.quant.studies.v4_exit_windows <面板目录>`。指定 `python -m workflows.quant.studies.v4_exit_replay <面板目录> <原64组的summary.json> --mix 3 --audit` 可独立复算双形态组合。用扩展面板再次运行时会核对原区间逐日净值、成交与盘前预算预留。原研究目录为 `output/quant/v4_universe_2026-11-18/exit_windows/dd2e660c3badbaeb`。固定名单依据 11 月的在市状态，历史退市和 ST 变更会带来股票池偏差，线上信号与邮件继续使用其已发布版本。
+复算用 `python -m workflows.quant.studies.v4_exit_windows <面板目录>`。指定 `python -m workflows.quant.studies.v4_exit_replay <面板目录> <原64组的summary.json> --mix 3 --audit` 可独立复算双形态组合。用扩展面板再次运行时会核对原区间逐日净值、成交与盘前预算预留。原研究目录为 `output/quant/v4_universe_2026-11-18/exit_windows/dd2e660c3badbaeb`。固定名单依据 11 月的在市状态，历史退市和 ST 变更会带来股票池偏差，2026-11-23 起，盘后看板与收盘邮件使用此双形态筛选规则。详见[股票行情](../frontend/stock_dashboard.md#60f-双形态-v4-上线记录2026-11-23)。
 
 #### 早期对照与撮合差异
 

@@ -153,11 +153,20 @@ def _scan_batch(batch, start, cutoff, cfg, daily_cutoff=None):
 
 def scan(
     as_of: str | None = None,
-    cfg: TrendConfig = TrendConfig(),
+    cfg: TrendConfig | MtfConfig | None = None,
     workers: int = 2,
     batch_size: int = 100,
     progress=None,
 ):
+    if cfg is None:
+        from tools.market.refresh_clock import expected_date
+        from workflows.market.v4_screen import scan as scan_v4
+
+        latest_day = expected_date()
+        target = datetime.fromisoformat(as_of).date() if as_of else latest_day
+        if not target or not latest_day or target > latest_day:
+            raise ValueError("V4需要完整的盘后行情")
+        return scan_v4(target, progress)
     if type(batch_size) is not int or not 1 <= batch_size <= 100:
         raise ValueError("batch_size必须为1到100")
     now = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
@@ -376,16 +385,21 @@ def main():
     )
     args = parser.parse_args()
     get_config()
-    settings = (
-        json.loads(args.config.read_text(encoding="utf-8"))
-        if args.config
-        else {
-            "selection_mode": "mtf",
-            "fresh_reversal": True,
-            "reversal_cycle_reset": True,
-            "risk_setups": True,
-        }
-    )
+    settings = json.loads(args.config.read_text(encoding="utf-8")) if args.config else {}
+    if not args.config or settings.get("selection_mode") == "v4":
+        from tools.market.refresh_clock import expected_date
+        from tools.market.refresh_state import refresh_lock
+        from workflows.market.refresh import publish_snapshot
+
+        latest_day = expected_date()
+        target = datetime.fromisoformat(args.as_of).date() if args.as_of else latest_day
+        if not target or not latest_day or target > latest_day:
+            raise ValueError("V4需要完整的盘后行情")
+        with refresh_lock() as acquired:
+            if not acquired:
+                raise RuntimeError("行情更新进行中")
+            print(json.dumps(publish_snapshot(target, {}, activate_v4=True)))
+        return 0
     cfg = (MtfConfig if settings.get("selection_mode") == "mtf" else TrendConfig)(
         **settings
     )

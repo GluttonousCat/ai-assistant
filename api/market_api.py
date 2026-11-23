@@ -107,12 +107,18 @@ async def trend_stock(
         .get(timeframe, {})
         .get("as_of", snapshot["as_of"])
     )
+    config = snapshot["metadata"]["config"]
+    if config.get("selection_mode") == "v4":
+        from tools.market.trend_data import load_dashboard
+        from skills.trend.v4_screen import chart_config
+        source = await asyncio.to_thread(load_dashboard, snapshot["run_id"], code=code)
+        config = chart_config(config, next(iter(source["data"]), {}))
     return await asyncio.to_thread(
         stock_detail,
         code,
         snapshot["metadata"]["start"],
         cutoff,
-        snapshot["metadata"]["config"],
+        config,
         timeframe,
     )
 

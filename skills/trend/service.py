@@ -23,7 +23,8 @@ def dashboard(run_id=None, include_rows=True, *, min_numeric_score=None):
     if snapshot and run_id is None:
         from skills.trend.mtf import DUAL_VERSION
 
-        snapshot = {**snapshot, "latest_rules_version": DUAL_VERSION}
+        from skills.trend.v4_screen import VERSION as V4
+        snapshot = {**snapshot, "latest_rules_version": V4 if snapshot.get("version") == V4 else DUAL_VERSION}
         if include_rows:
             snapshot["freshness"] = refresh_freshness(snapshot)
     return snapshot
@@ -44,6 +45,9 @@ def stock_detail(
         else adjusted_bars(code, start, end)
     )
     frame, issue = adjust_prices(frame)
+    if (config or {}).get("selection_mode") == "v4":
+        from skills.trend.v4_screen import chart
+        return chart(frame, code, end, timeframe, config, issue)
     if frame.empty:
         return {"data": [], "issue": issue, "price_basis": "raw", "code": code}
     if issue:

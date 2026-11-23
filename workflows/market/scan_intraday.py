@@ -74,13 +74,17 @@ def make_chart(row, snapshot, cutoff, daily_cutoff, folder):
         for field in ("open", "high", "low", "close", "ma8", "ma13", "ma21"):
             if candle.get(field) is not None:
                 candle[field] *= scale
-    native, di = adjust_prices(scan_daily_inputs([code], snapshot["metadata"]["start"], daily_cutoff))
-    if di:
-        raise ValueError(di)
-    native[["open", "high", "low", "close"]] *= scale
-    m = annotate_chart(minute_context(minute, MtfConfig(**config)), native)
-    m["eligible"] = False
-    detail = {"data": json.loads(m.to_json(orient="records", date_format="iso"))}
+    if config.get("selection_mode") == "v4":
+        from skills.trend.v4_screen import chart, chart_config
+        detail = chart(minute, code, cutoff, "60F", chart_config(config, row), None)
+    else:
+        native, di = adjust_prices(scan_daily_inputs([code], snapshot["metadata"]["start"], daily_cutoff))
+        if di:
+            raise ValueError(di)
+        native[["open", "high", "low", "close"]] *= scale
+        m = annotate_chart(minute_context(minute, MtfConfig(**config)), native)
+        m["eligible"] = False
+        detail = {"data": json.loads(m.to_json(orient="records", date_format="iso"))}
     png = render_pair(daily, detail, stop=row["stop_price"])
     (folder / "charts").mkdir(exist_ok=True)
     target = folder / "charts" / (code + ".png")
@@ -137,7 +141,9 @@ def run(day, clock="11:30", wait=False, render_static=False):
             "created_at": datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(), "source": "akshare-sina",
             "source_snapshot_run_id": snapshot["run_id"], "config": snapshot["metadata"]["config"],
             "strategy_version": snapshot.get("version"),
-            "score_scope": "盘中观察最高80分；未计完整日K确认20分，不等同盘后100分评分",
+            "score_scope": ("V4盘中观察按60F结构风险排序，原生30F与全池排名在盘后确认"
+                            if snapshot["metadata"]["config"].get("selection_mode") == "v4"
+                            else "盘中观察最高80分；未计完整日K确认20分，不等同盘后100分评分"),
             "universe": audit["total"], "collected": audit["complete"], "collection_failed": len(bad),
             "statuses": dict(Counter(r["status"] for r in results)), "data": candidates,
             "base_confirmations": confirmations, "base_confirmation_version": 1,
