@@ -171,6 +171,17 @@ def _public_run(run):
     return {**run, "as_of": str(run["as_of"]), "created_at": str(run["created_at"])}
 
 
+def visible_close_snapshot(session_day, published_by):
+    with PgClient(read_only=True) as pg:
+        row = pg.fetch_one(
+            """SELECT run_id::text,as_of,created_at,version,metadata FROM stock.trend_scan
+            WHERE as_of < %s::date AND created_at <= %s
+            ORDER BY as_of DESC,created_at DESC,run_id DESC LIMIT 1""",
+            (session_day, published_by),
+        )
+    return _public_run(row) if row else None
+
+
 def history_days(end: str, limit: int = 120):
     """One published snapshot per signal date, retaining its original version."""
     with PgClient(read_only=True) as pg:

@@ -16,6 +16,24 @@ def test_release_selects_the_frozen_dual_setup_in_round_robin_order():
     assert v4_screen.MIXES[3] == Mix(("sector", "gap", "peer", "steps"), "trend_bids")
 
 
+def test_switching_after_first_bar_does_not_backdate_its_strategy(monkeypatch):
+    from workflows.market import scan_intraday
+
+    new = {"run_id": "new", "created_at": "2026-11-23T10:31:00+08:00"}
+    old = {"run_id": "old"}
+    monkeypatch.setattr(scan_intraday, "load_dashboard", lambda *args: new)
+    calls = []
+
+    def available(day, deadline):
+        calls.append((day, deadline.isoformat()))
+        return old
+
+    monkeypatch.setattr(scan_intraday, "visible_close_snapshot", available)
+    assert scan_intraday.snapshot_for_round("new", "2026-11-23 10:30:00") is old
+    assert scan_intraday.snapshot_for_round("new", "2026-11-23 11:30:00") is new
+    assert calls == [("2026-11-23", "2026-11-23T10:30:00+08:00")]
+
+
 def test_v4_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
     day = pd.Timestamp("2026-11-20")
     clock = pd.DatetimeIndex([day + pd.Timedelta(hours=15)])

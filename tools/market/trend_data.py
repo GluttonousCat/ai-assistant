@@ -32,6 +32,10 @@ def tracking_days(end):
     return repository.history_days(end)
 
 
+def visible_close_snapshot(session_day, published_by):
+    return repository.visible_close_snapshot(session_day, published_by)
+
+
 def tracking_calendar(start, end):
     return repository.trading_days(start, end)
 

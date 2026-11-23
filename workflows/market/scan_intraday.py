@@ -22,12 +22,26 @@ from skills.trend.chart_history import stock_chart
 from skills.trend.digest import export_csv
 from skills.trend.mtf import MtfConfig, minute_context
 from skills.trend.parent_context import annotate_chart
+from skills.trend.episode_support import market_timestamp
 from storage.repositories.intraday_watch import publish_report
 from tools.market.chart_image import render_pair
 from tools.kline.calendar import get_last_trading_day
 from tools.market.trend_data import intraday_report, load_dashboard, scan_inputs, scan_daily_inputs, adjust_prices
+from tools.market.trend_data import visible_close_snapshot
 
 logger = get_logger(__name__)
+
+
+def snapshot_for_round(source_id, cutoff):
+    pinned = load_dashboard(source_id, False)
+    if not pinned:
+        raise ValueError("盘中来源快照缺失")
+    published = market_timestamp(pinned.get("created_at"))
+    if published and published > cutoff:
+        pinned = visible_close_snapshot(cutoff[:10], pd.Timestamp(cutoff, tz="Asia/Shanghai").to_pydatetime())
+        if not pinned:
+            raise ValueError("截止时没有已发布的盘后策略快照")
+    return pinned
 
 
 def _previous_rounds(day, clock, config):
@@ -115,9 +129,9 @@ def run(day, clock="11:30", wait=False, render_static=False):
             raise ValueError("限量采集仅供抽查，盘中发布需要全池采集")
         if not audit or not audit["total"] or audit["complete"] < .95 * audit["total"]:
             raise ValueError("今日60F采集覆盖不足95%，不发布看似完整的推荐")
-        snapshot = load_dashboard(manifest["snapshot_run_id"], False)
-        daily_cutoff = snapshot["metadata"].get("timeframes", {}).get("1D", {}).get("as_of", snapshot["as_of"])
         cutoff = f"{day} {clock}:00"
+        snapshot = snapshot_for_round(manifest["snapshot_run_id"], cutoff)
+        daily_cutoff = snapshot["metadata"].get("timeframes", {}).get("1D", {}).get("as_of", snapshot["as_of"])
         if pd.Timestamp(daily_cutoff) >= pd.Timestamp(day):
             raise ValueError("盘中母趋势只能沿用之前完整日K")
         bad = {r["ts_code"] for r in audit["failed"]}
@@ -139,7 +153,8 @@ def run(day, clock="11:30", wait=False, render_static=False):
         report = {"run_id": folder.name, "as_of": cutoff, "daily_as_of": daily_cutoff,
             "start": snapshot["metadata"]["start"],
             "created_at": datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(), "source": "akshare-sina",
-            "source_snapshot_run_id": snapshot["run_id"], "config": snapshot["metadata"]["config"],
+            "source_snapshot_run_id": snapshot["run_id"], "collection_snapshot_run_id": manifest["snapshot_run_id"],
+            "config": snapshot["metadata"]["config"],
             "strategy_version": snapshot.get("version"),
             "score_scope": ("V4盘中观察按60F结构风险排序，原生30F与全池排名在盘后确认"
                             if snapshot["metadata"]["config"].get("selection_mode") == "v4"
