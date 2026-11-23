@@ -29,9 +29,14 @@ export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabe
       return rows.filter((r) => r.tracking_signal).map((r) => ({
         time: r.time, position: 'aboveBar', shape: 'arrowDown', color: '#dfb671', text: referenceLabel,
       }))
-    case 'v4':
+    case 'v4': {
       if (timeframe !== '60F') return []
-      return signalMarkers(rows).map((marker) => ({ ...marker, text: `V4 · ${marker.text}` }))
+      const pinned = signalMarkers(rows).map((marker) => ({ ...marker, text: `V4 · ${marker.text}` }))
+      const replay = rows.filter((row) => row.replay_watch && !row.reversal_ignition).map((row) => ({
+        time: row.time, position: 'belowBar', shape: 'circle', color: '#a4b7bf', text: `复盘 · ${row.replay_watch}`,
+      }))
+      return [...pinned, ...replay].sort((a, b) => a.time - b.time)
+    }
     case 'mtf':
       return timeframe === '1D' || freshReversal ? signalMarkers(rows, { dailyEntry: true }) : []
     case 'early':

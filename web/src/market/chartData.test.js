@@ -5,6 +5,13 @@ import { opportunityFor } from './opportunities.js'
 
 const bar = (time, close = 10) => ({ time, open: 10, high: 12, low: 9, close, volume: 100, ma13: 10, ma21: null })
 
+test('replayed observations remain distinct from published hourly origins', () => {
+  const rows = [{ ...bar(1), replay_watch: '放量突破' },
+    { ...bar(2), reversal_ignition: true, pattern: 'base_rebound', replay_watch: '低位反转' }]
+  assert.deepEqual(chartMarkers(rows, 'v4', '60F').map((m) => m.text), ['复盘 · 放量突破', 'V4 · 底部反转 · 观察'])
+  assert.deepEqual(chartMarkers(rows, 'v4', '1D'), [])
+})
+
 test('V4 draws frozen hourly origins with their family and version only on the hourly screen', () => {
   const rows = [bar(1), { ...bar(2), pattern: 'trend_pullback', reversal_ignition: true },
     { ...bar(3), pattern: 'base_rebound', reversal_ignition: true }]

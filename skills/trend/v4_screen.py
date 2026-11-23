@@ -5,6 +5,7 @@ import json
 import pandas as pd
 
 from skills.trend.volume_trend import hourly_trend_signals
+from skills.trend.hourly_watch import watch_events
 
 VERSION = "60f-v4-dual-volume-regime-1"
 LABELS = {"base_rebound": "底部反转", "trend_pullback": "趋势回调"}
@@ -41,6 +42,10 @@ def chart(frame, code, end, timeframe, settings, issue):
         ].copy()
         data["eligible"] = False
         data["reversal_ignition"] = False
+        if not issue and timeframe == "60F" and len(data) >= 24:
+            features = hourly_trend_signals(data, data.iloc[:0], pd.DataFrame())
+            labels = {pd.Timestamp(e["at"]): e["label"] for e in watch_events(features)}
+            data["replay_watch"] = pd.to_datetime(data.bar_end).map(labels)
         if not issue and timeframe == "60F" and settings.get("origin"):
             mark = pd.to_datetime(data.bar_end).eq(pd.Timestamp(settings["origin"]))
             data.loc[mark, "reversal_ignition"] = True
@@ -65,15 +70,15 @@ def observe_prefix(minute, daily, cutoff):
         return {"status": "filtered"}
     tail = minute.tail(5)
     current = pd.to_datetime(tail.bar_end).dt.normalize().eq(cutoff.normalize())
-    if not (
-        current & tail.close.gt(tail.open) & tail.close.gt(tail.close.shift())
-    ).any():
+    if not (current & tail.close.ge(tail.open)).any():
         return {"status": "filtered"}
     frame = hourly_trend_signals(minute, minute.iloc[:0], pd.DataFrame())
     today = frame.loc[frame.bar_end.dt.normalize().eq(cutoff.normalize())]
+    notices = [e for e in watch_events(frame) if e["at"][:10] == cutoff.date().isoformat()]
+    extras = {"hourly_watches": notices} if notices else {}
     triggers = today.loc[today.setup.ne("") & today.risk_ok]
     if triggers.empty:
-        return {"status": "filtered"}
+        return {"status": "filtered", **extras}
     event = triggers.iloc[-1]
     stop, close = float(event.support), float(today.close.iloc[-1])
     risk = 100 * (1 - stop / close)
@@ -81,9 +86,10 @@ def observe_prefix(minute, daily, cutoff):
         not 0 < risk <= 4
         or today.loc[today.bar_end.gt(event.bar_end), "low"].le(stop).any()
     ):
-        return {"status": "filtered"}
+        return {"status": "filtered", **extras}
     family = "trend_pullback" if event.setup == "pullback" else "base_rebound"
     return dict(
+        **extras,
         status="candidate",
         eligible=False,
         setup_watch=True,

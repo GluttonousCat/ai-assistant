@@ -146,6 +146,11 @@ def run(day, clock="11:30", wait=False, render_static=False):
                 if len(results) % 250 == 0 or len(results) == len(members):
                     logger.info("盘中扫描进度 %s/%s", len(results), len(members))
         confirmations = confirmation_rows(results)
+        watches = sorted(
+            (dict(ts_code=r["ts_code"], name=r["name"], **event)
+             for r in results for event in r.pop("hourly_watches", [])),
+            key=lambda r: (r["at"], r["volume_ratio"], r["ts_code"]), reverse=True,
+        )
         for row in results:
             row.pop("base_confirmation", None)
         candidates = rank_candidates([r for r in results if r["status"] == "candidate"])
@@ -162,6 +167,8 @@ def run(day, clock="11:30", wait=False, render_static=False):
             "universe": audit["total"], "collected": audit["complete"], "collection_failed": len(bad),
             "statuses": dict(Counter(r["status"] for r in results)), "data": candidates,
             "base_confirmations": confirmations, "base_confirmation_version": 1,
+            **({"hourly_watches": watches, "hourly_watch_version": 1}
+               if snapshot["metadata"]["config"].get("selection_mode") == "v4" else {}),
             "slots": [slot for slot in SLOTS if slot <= clock],
             "note": f"仅使用今天截至{clock}已收盘60F；日K背景截至上一完整日。eligible均为false，等待盘后复核。"}
         report["scan_status"] = {**dict.fromkeys(bad, "data_missing"),

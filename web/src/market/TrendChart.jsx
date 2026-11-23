@@ -32,6 +32,7 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
   const frames = useRef(null)
   const [hover, setHover] = useState(null)
   const rows = useMemo(() => chartRows(data), [data])
+  const watches = useMemo(() => rows.filter((row) => row.replay_watch), [rows])
 
   // The canvas and series live for this component's lifetime, not per response.
   useEffect(() => {
@@ -161,6 +162,17 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
     }
   }
   return <>
+    {timeframe === '60F' && config?.selection_mode === 'v4' && watches.length > 0 &&
+      <label className="trend-history-range">定位量价观察 <select aria-label="定位历史60F观察" value="" onChange={(e) => {
+        const index = rows.findIndex((row) => row.time === Number(e.target.value))
+        const state = api.current
+        if (state && index >= 0) applyRange(state, { from: Math.max(0, index - 40), to: index + 12 }, () => api.current === state)
+      }}>
+        <option value="">选择信号时间</option>
+        {watches.slice().reverse().map((row) => <option key={row.time} value={row.time}>
+          {timeLabel(row.time, timeframe)} · {row.replay_watch}
+        </option>)}
+      </select></label>}
     {timeframe === '1D' && <div className="trend-history-range" role="group" aria-label="日K历史范围"><span>日K · 近5年可用历史</span><button onClick={() => showDays(63)}>近3月</button><button onClick={() => showDays(252)}>近1年</button><button onClick={() => showDays(rows.length)}>近5年</button></div>}
     <div className="trend-chart-legend">
       <span style={{ color: '#d89bc1' }}>M8{Number.isFinite(active?.ma8) ? ` · ${active.ma8.toFixed(2)}` : ''}</span><span className="trend-legend-fast">M13{Number.isFinite(active?.ma13) ? ` · ${active.ma13.toFixed(2)}` : ''}</span><span className="trend-legend-slow">M21{Number.isFinite(active?.ma21) ? ` · ${active.ma21.toFixed(2)}` : ''}</span>
@@ -171,7 +183,7 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
       {active?.startup_count > 0 && ['early', 'dual'].includes(config?.selection_mode) && <span className="trend-legend-fast">{active.pattern_label || ''} · {active.setup_phase === 'pullback_resume' ? '回调再起，本轮' : '本段'}第 {active.startup_count} 阳 / {active.startup_age} 根K线</span>}
     </div>
     {config?.selection_mode === 'v4' && timeframe === '1D' ? <div className="trend-signal-legend">切换到 60F 可查看 V4 形态起点</div> :
-      config?.selection_mode !== 'tracking' && <div className="trend-signal-legend" aria-label="信号类型图例"><OpportunityBadge value="trend_pullback" /><OpportunityBadge value="base_rebound" /><span>{config?.selection_mode === 'v4' ? '圆点标记本次观察的60F形态起点' : '箭头 / 方块为确认 · 圆点为观察 · 灰色为起势背景'}</span></div>}
+      config?.selection_mode !== 'tracking' && <div className="trend-signal-legend" aria-label="信号类型图例"><OpportunityBadge value="trend_pullback" /><OpportunityBadge value="base_rebound" /><span>{config?.selection_mode === 'v4' ? 'V4 标记本次入选起点 · 复盘标记历史量价形态' : '箭头 / 方块为确认 · 圆点为观察 · 灰色为起势背景'}</span></div>}
     <div ref={host} className="trend-chart" aria-label={`${timeframe === '1D' ? '日K' : '60分钟K线'}、均线及成交量，可拖动缩放`} />
   </>
 })

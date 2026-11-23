@@ -93,9 +93,11 @@ def chart(code, run_id=None, timeframe="60F"):
         raise LookupError("该股票不在已发布盘中观察名单中")
     candidate = next((r for r in report["data"] if r["ts_code"] == code), None)
     confirmation = next((r for r in report.get("base_confirmations", ()) if r["ts_code"] == code), None)
-    if candidate is None and confirmation is None:
+    watch = next((r for r in report.get("hourly_watches", ()) if r["ts_code"] == code), None)
+    if candidate is None and confirmation is None and watch is None:
         raise LookupError("该股票不在已发布盘中观察名单中")
-    marker = (candidate.get("trend60") or {}).get("origin") if candidate else confirmation["confirmed_at"]
+    marker = (candidate.get("trend60") or {}).get("origin") if candidate else (
+        confirmation["confirmed_at"] if confirmation else watch["at"])
     return chart_at_snapshot(code, report, timeframe, marker)
 
 
