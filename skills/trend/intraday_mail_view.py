@@ -1,6 +1,7 @@
 """Outlook-safe presentation of the market dashboard's midday watchlists."""
 from html import escape
 
+from skills.trend.screen_version import screen_version_label
 from tools.market.chart_image import MINUTE_BARS, opportunity
 
 _GOLD = "#dfb671"
@@ -54,6 +55,7 @@ def ranked_section(rows, charts, tracked, locations, *, title, caption, anchor, 
             if row.get("stop_price") is not None:
                 details.append(f'60F结构参考 {row["stop_price"]:.2f} 元')
         else:
+            details.append(f"入选策略 {screen_version_label(row.get('source_version'))}")
             if follow.get("change_pct") is not None:
                 details.append(f'较昨收 {follow["change_pct"]:+.2f}%')
             if follow.get("support") is not None:

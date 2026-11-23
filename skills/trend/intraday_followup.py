@@ -129,7 +129,7 @@ def build_followup(report):
         source_matches = (report.get("strategy_version") == episode["source_version"] and
                           report.get("config") == configs[episode["last_run_id"]])
         tracked.append({"ts_code": code, "name": episode["name"], "last_seen": episode["last_seen"],
-                        "previous_state": baseline.get("state"), "state": state,
+                        "source_version": episode["source_version"], "previous_state": baseline.get("state"), "state": state,
                         "scan_verified": current in {"candidate", "filtered"},
                         "tracking_status": "retired" if retired_at else "active", "retired_at": retired_at,
                         "origin": signal_origin(episode) if source_matches else None,

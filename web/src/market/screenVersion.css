@@ -1,0 +1,17 @@
+.screen-version {
+  display: inline-block;
+  vertical-align: middle;
+  white-space: nowrap;
+  font: 600 0.72rem/1.5 system-ui, sans-serif;
+  padding: 0 0.45em;
+  border: 1px solid #62584f;
+  border-radius: 0.35em;
+  background: #2a2522;
+  color: #d0c5bb;
+}
+
+.screen-version-v4 {
+  background: #3d291f;
+  border-color: #945e40;
+  color: #f5bc92;
+}

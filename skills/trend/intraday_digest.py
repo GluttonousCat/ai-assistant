@@ -6,6 +6,7 @@ from io import StringIO
 from skills.trend import MIN_CANDIDATE_SCORE
 from skills.trend.intraday_mail_view import board, ranked_section, section
 from skills.trend.midday_charts import intraday_candidates
+from skills.trend.screen_version import screen_version_label
 from skills.trend.intraday_followup import build_followup, visible_followup
 
 
@@ -27,7 +28,8 @@ def _tracking_item(row):
     if pct is not None:
         direction = "上涨" if pct > 0 else "下跌"
         prices.append(f"较昨收{direction} {abs(pct):.2f}%" if pct else "与昨收持平")
-    previous = f"上次入选 {row['last_seen']}　{row.get('previous_state') or '原状态待核验'}"
+    version = screen_version_label(row.get("source_version"))
+    previous = f"入选策略 {version} · 上次入选 {row['last_seen']}　{row.get('previous_state') or '原状态待核验'}"
     if not row.get("scan_verified"):
         previous += " · 11:30 扫描待核验"
     return (row["name"], row["ts_code"], "；".join(row["events"]), "，".join(prices), previous)
@@ -58,7 +60,8 @@ def _remaining_groups(rows):
         events = "；".join(e.partition("（收盘 ")[0] for e in row["events"])
         if not row.get("scan_verified"):
             events += " · 11:30 扫描待核验"
-        groups.setdefault(events, []).append(row["name"])
+        version = screen_version_label(row.get("source_version"))
+        groups.setdefault(f"{events} · 入选策略 {version}", []).append(row["name"])
     return [(event, "、".join(names)) for event, names in groups.items()]
 
 
@@ -103,7 +106,8 @@ def render(report, *, minimum=MIN_CANDIDATE_SCORE, previous=(), charts=None, pre
     changes = sorted(retired + [row for row in active if row["events"]], key=_priority)
     unknown = sum(not row.get("scan_verified") for row in active)
     headline = "午间 60F 简报"
-    cutoff = f"60F 截至 {report['as_of'][:16]}　·　日 K 截至 {report['daily_as_of'][:16]}"
+    version = screen_version_label(report.get("strategy_version"))
+    cutoff = f"本轮筛选 {version}　·　60F 截至 {report['as_of'][:16]}　·　日 K 截至 {report['daily_as_of'][:16]}"
     summary = f"上午 {len(changes)} 只发生变化。"
     summary += f"历史跟踪名单早盘移出 {len(retired)} 只。" if retired else "没有标的移出历史跟踪名单。"
     lead = _round_summary(changes)
@@ -162,7 +166,7 @@ def render(report, *, minimum=MIN_CANDIDATE_SCORE, previous=(), charts=None, pre
     csv_file = StringIO(newline="")
     writer = csv.writer(csv_file)
     writer.writerow(["分组", "代码", "名称", "信号状态", "备注", "上次入选", "原状态", "11:30扫描核验", "本轮达标", "盘中评分/80",
-                     "11:30收盘价", "较昨收涨跌幅(%)", "历史参考位", "本期变化", "前收盘评分/100", "评分日期"])
+                     "11:30收盘价", "较昨收涨跌幅(%)", "历史参考位", "本期变化", "前收盘评分/100", "评分日期", "入选策略"])
     for group, rows in (("早盘移出", retired), ("历史跟踪", sorted(active, key=lambda r: (not r["events"], _priority(r)))),
                         ("盘中新观察", observations)):
         for row in rows:
@@ -176,7 +180,8 @@ def render(report, *, minimum=MIN_CANDIDATE_SCORE, previous=(), charts=None, pre
                       "已核验" if new or row.get("scan_verified") else "待核验",
                       row.get("watch_since", ""), row.get("score", "") if new else "",
                       (row.get("metrics") or {}).get("close") if new else row.get("close"),
-                      row.get("change_pct"), row.get("support"), change, "", report["as_of"][:10] if new else ""]
+                      row.get("change_pct"), row.get("support"), change, "", report["as_of"][:10] if new else "",
+                      version if new else screen_version_label(row.get("source_version"))]
             writer.writerow([f"'{value}" if isinstance(value, str) and value.startswith(("=", "+", "-", "@")) else value
                              for value in fields])
     for title, members, scale in (("盘中延续观察", [r for r in current if not r.get("new_today")], 80),
@@ -194,6 +199,7 @@ def render(report, *, minimum=MIN_CANDIDATE_SCORE, previous=(), charts=None, pre
                       row.get("watch_since"), row["score"] if scale == 80 else "",
                       close, follow.get("change_pct"),
                       follow.get("support"), "；".join(follow.get("events", [])),
-                      row["score"] if scale == 100 else "", (report["daily_as_of"] if scale == 100 else report["as_of"])[:10]]
+                      row["score"] if scale == 100 else "", (report["daily_as_of"] if scale == 100 else report["as_of"])[:10],
+                      screen_version_label(row.get("source_version")) if scale == 100 else version]
             writer.writerow([f"'{v}" if isinstance(v, str) and v.startswith(("=", "+", "-", "@")) else v for v in fields])
     return html, text, csv_file.getvalue(), {"tracked": len(tracked), "changes": len(changes), "new": len(observations)}

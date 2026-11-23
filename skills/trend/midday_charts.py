@@ -27,6 +27,7 @@ def prepare_charts(report, minimum):
     if (snapshot and snapshot.get("run_id") == source_id
             and str(snapshot.get("as_of")).replace("T", " ")[:19] == report["daily_as_of"].replace("T", " ")[:19]):
         previous = sorted(select_stocks(snapshot, minimum), key=lambda r: (-float(r["score"]), r["ts_code"]))
+        previous = [{**row, "source_version": snapshot.get("version")} for row in previous]
     else:
         issue = "上一交易日的来源快照待核验。"
 

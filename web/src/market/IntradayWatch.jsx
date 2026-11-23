@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { platformApi } from '../platformApi'
 import { startPolling } from '../lib/polling'
 import OpportunityBadge from './OpportunityBadge'
+import ScreenVersionBadge from './ScreenVersionBadge'
 import IndustryLabel from './IndustryLabel'
 import IntradayFollowUp from './IntradayFollowUp'
 import IntradayConfirmations from './IntradayConfirmations'
@@ -84,7 +85,7 @@ export default function IntradayWatch({ industries }) {
       <div className="intraday-scope"><b>观察截止 {String(report.as_of).replace('T', ' ').slice(0, 16)}</b><span>今日已收盘{slots.length}根 · 日K背景截至 {String(report.daily_as_of).slice(0, 10)}</span><p>{report.score_scope}。所有记录均为观察，尚未满足完整日K入场确认。</p></div>
       <IntradayFollowUp rows={report.follow_up} industries={industries} />
       <IntradayConfirmations key={`${report.run_id}:${report.created_at}`} rows={report.base_confirmations} runId={report.run_id} industries={industries} />
-      <h3 className="intraday-section-title">盘中观察信号</h3>
+      <h3 className="intraday-section-title">盘中观察信号 <ScreenVersionBadge version={report.strategy_version} /></h3>
       <div className="tracking-stats intraday-stats">
         <div><span>采集范围</span><strong>{report.universe}<small>只</small></strong><p>当前已保存的非ST股票池</p></div>
         <div><span>已完成前缀可得</span><strong>{report.collected}<small>只</small></strong><p>{report.collection_failed}只获取不完整，未据此推荐</p></div>

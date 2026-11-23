@@ -25,6 +25,7 @@ from skills.trend.digest import (
     DEFAULT_EMAIL_MIN_SCORE, IncompleteChart, delay_summary, export_csv, opportunity,
     render_html, select_stocks, stock_cards,
 )
+from skills.trend.screen_version import screen_version_label
 from tools.kline.calendar import is_trading_day
 from tools.market.refresh_clock import SHANGHAI, market_time
 from tools.market.refresh_state import read_state as market_state
@@ -123,6 +124,8 @@ def _message(snapshot, cards, images, report_day, minimum, recipient, sender, *,
     subject = ("[测试] " if test else "[预览] " if preview else "") + f"Alpha Finance Radar | {report_day} | "
     subject += "行情更新延迟" if delayed else f"盘后 · ≥{minimum:g}分候选 {len(cards)}只"
     text = f"{subject}\n数据截止: {snapshot['as_of'] if snapshot else '暂无'}（上海时间）\n"
+    if snapshot and not delayed:
+        text += f"筛选策略 {screen_version_label(snapshot.get('version'))}\n"
     if delayed:
         text += delay_summary(report_day, missing) + "\n"
     elif not cards:

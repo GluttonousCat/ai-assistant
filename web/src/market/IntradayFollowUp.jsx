@@ -1,9 +1,10 @@
+import ScreenVersionBadge from './ScreenVersionBadge'
 import IndustryLabel from './IndustryLabel'
 
 function FollowUpRows({ rows, industries }) {
   return <ul className="intraday-follow-list">
     {rows.map((row) => <li key={row.ts_code}>
-      <span><b>{row.name}</b> <small>{row.ts_code}</small><IndustryLabel code={row.ts_code} industries={industries} /></span>
+      <span><b>{row.name}</b> <ScreenVersionBadge version={row.source_version} /> <small>{row.ts_code}</small><IndustryLabel code={row.ts_code} industries={industries} /></span>
       <span>{row.retired_at ? `${row.retired_at.slice(11, 16)} 连续两根60F收破参考位，移出本轮` : row.events.length ? row.events.join(' · ') : row.state}</span>
       <small>上次入选 {row.last_seen}{row.change_pct != null ? ` · 较昨收 ${row.change_pct > 0 ? '+' : ''}${row.change_pct.toFixed(2)}%` : ''}</small>
     </li>)}

@@ -1,3 +1,4 @@
+import ScreenVersionBadge from './ScreenVersionBadge'
 import IndustryLabel from './IndustryLabel'
 import { stockSearchText } from './stockList'
 import { useEffect, useMemo, useState } from 'react'
@@ -36,7 +37,7 @@ function Horizon({ value }) {
 
 const rowKey = (row) => row.episode_id || row.ts_code
 
-function TrackingRow({ row, selected, onSelect, daily, signalDate, industries }) {
+function TrackingRow({ row, selected, onSelect, daily, signalDate, version, industries }) {
   const result = row.follow_up
   return <tr className={selected ? 'selected' : ''} onClick={onSelect}>
     <td><button className="tracking-stock" onClick={onSelect} aria-pressed={selected}><span className="stock-name-line"><b>{row.name}</b><IndustryLabel code={row.ts_code} industries={industries} /></span><small>{row.ts_code} · {row.board}</small></button>
@@ -49,7 +50,7 @@ function TrackingRow({ row, selected, onSelect, daily, signalDate, industries })
         <ul>{row.observations.map((item) => <li key={item.date} title={item.reason}><b>{item.date}</b>　{Number(item.score).toFixed(1)}分<br />{item.eligible ? '入场候选' : '观察候选'} · {item.state}</li>)}</ul>
       </details>{row.confirmed_at && <small>确认 {row.confirmed_at}</small>}</>}
     </td>
-    <td><OpportunityBadge value={row} /><small className="tracking-score">首见 {Number(row.score).toFixed(1)} 分</small></td>
+    <td><ScreenVersionBadge version={version} /> <OpportunityBadge value={row} /><small className="tracking-score">首见 {Number(row.score).toFixed(1)} 分</small></td>
     <td><Sparkline path={result.path} /></td>
     {HORIZONS.map((h) => <td key={h}><Horizon value={result.horizons[h]} /></td>)}
     <td><span className={tone(result.latest_return_pct)}>{percent(result.latest_return_pct)}</span><small>{result.latest_date || '等待行情'}</small></td>
@@ -143,11 +144,11 @@ export default function SignalTracking({ revision, industries }) {
       <div className="tracking-table-wrap"><table className="tracking-table"><thead><tr>
         <th>股票 / 本轮状态</th><th>{daily ? '入选日期' : '首见 / 最近入选'}</th><th>机会 / 首见评分</th><th>后续走势</th>
         {HORIZONS.map((h) => <th key={h}>T+{h}<small>交易日收盘</small></th>)}<th>最新变化<small>实际行情日期</small></th><th>期间最高<small>相对首见日收盘</small></th><th>期间最低<small>相对首见日收盘</small></th>
-      </tr></thead><tbody>{rows.map((r) => <TrackingRow key={rowKey(r)} row={r} selected={selection === rowKey(r)} onSelect={() => setSelection(rowKey(r))} daily={daily} signalDate={report.signal_date} industries={industries} />)}</tbody></table>
+      </tr></thead><tbody>{rows.map((r) => <TrackingRow key={rowKey(r)} row={r} selected={selection === rowKey(r)} onSelect={() => setSelection(rowKey(r))} daily={daily} signalDate={report.signal_date} version={daily ? report.version : r.source_version} industries={industries} />)}</tbody></table>
         {!rows.length && <div className="trend-placeholder">{view === 'archive' ? '暂无符合条件的归档机会。' : '没有匹配记录，可切换视图或调整筛选条件。'}</div>}
       </div>
       {selected && <section className="tracking-chart-panel">
-        <header><div><h3>{selected.name} <small>{selected.ts_code}</small><IndustryLabel code={selected.ts_code} industries={industries} /></h3><p>{selected.first_seen || report.signal_date} 首见 · 首次{selected.eligible ? '入场候选' : '观察候选'} · {Number(selected.score).toFixed(1)}分 <OpportunityBadge value={selected} /></p></div>
+        <header><div><h3>{selected.name} <small>{selected.ts_code}</small><IndustryLabel code={selected.ts_code} industries={industries} /></h3><p>{selected.first_seen || report.signal_date} 首见 · 首次{selected.eligible ? '入场候选' : '观察候选'} · {Number(selected.score).toFixed(1)}分 <ScreenVersionBadge version={daily ? report.version : selected.source_version} /> <OpportunityBadge value={selected} /></p></div>
           <div className="tracking-chart-controls">{['1D', '60F'].map((tf) => <button className={tf === timeframe ? 'active' : ''} key={tf} onClick={() => setTimeframe(tf)}>{tf === '1D' ? '日K' : '60F'}</button>)}<button onClick={() => setFocusSignal((v) => v + 1)}>定位入选日</button><button onClick={() => setReset((v) => v + 1)}>回到最新</button></div>
         </header>
         <div className="tracking-chart-note"><span>↓ 金色标记为本轮首见日 · 日K支持近5年与近期缩放</span><span>查询上限 {report.as_of?.slice(0, 10)} 收盘</span></div>

@@ -74,7 +74,11 @@ def test_opening_only_event_survives_and_new_rows_are_ranked():
               "opening_follow_up": [old], "follow_up": [], "data": [
                   {**new, "ts_code": "Y", "name": "乙", "score": 72},
                   {**new, "ts_code": "Z", "name": "丙", "score": 76}]}
+    report["strategy_version"] = "60f-v4-dual-volume-regime-1"
+    old["source_version"] = "60f-early-reversal-daily-entry-v6.1"
     html, text, csv, counts = midday.render(report)
+    for body in (html, text):
+        assert "本轮筛选 V4" in body and "入选策略 旧版 V6.1" in body
     assert counts == {"tracked": 1, "changes": 1, "new": 2}
     for body in (html, text, csv):
         assert "10:30 退出盘中观察" in body and "待核验" in body

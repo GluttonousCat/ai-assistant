@@ -8,6 +8,7 @@ from operator import ge, gt
 
 from skills.trend import MIN_CANDIDATE_SCORE
 from skills.trend.chart_history import stock_chart as stock_detail
+from skills.trend.screen_version import screen_version_label
 from skills.trend.v4_screen import chart_config
 from tools.market.chart_image import DIGEST_DAILY_BARS, MINUTE_BARS, opportunity, render_digest_chart
 from tools.market.trend_data import digest_stock_context
@@ -184,6 +185,7 @@ def render_html(snapshot, cards, report_day: date, minimum=DEFAULT_EMAIL_MIN_SCO
     cutoff = str(snapshot["as_of"]).replace("T", " ")[:16] if snapshot else "暂无"
     alert = ("测试邮件" if test else "本地预览" if preview else "行情更新延迟" if delayed else
              "休市日报" if snapshot and cutoff[:10] != report_day.isoformat() else "盘后日报")
+    version = f"　·　筛选策略 {screen_version_label(snapshot.get('version'))}" if snapshot and not delayed else ""
     directory, groups = [], []
     for eligible, anchor, title, color in (
         (True, "entries", "已满足入场条件", "#14634c"),
@@ -213,7 +215,7 @@ def render_html(snapshot, cards, report_day: date, minimum=DEFAULT_EMAIL_MIN_SCO
 <!--[if mso]><table role="presentation" width="680" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;table-layout:fixed;text-align:left">
 <tr><td bgcolor="#183d33" style="padding:16px 18px;color:#ffffff">
-<p style="margin:0 0 6px;color:#d8e9df;font-size:14px;line-height:1.5">Alpha Finance Radar · {alert}</p>
+<p style="margin:0 0 6px;color:#d8e9df;font-size:14px;line-height:1.5">Alpha Finance Radar · {alert}{version}</p>
 <h1 style="margin:0;font-size:26px;line-height:1.35">盘后选股简报</h1>
 <p style="margin:8px 0 0;color:#eef4f0;font-size:15px;line-height:1.6">{report_day}　·　盘后评分 ≥ {minimum:g}/100</p></td></tr>
 <tr><td id="directory" bgcolor="#e4ece6" style="padding:10px 16px;color:#213c32;font-size:16px;line-height:1.65">
