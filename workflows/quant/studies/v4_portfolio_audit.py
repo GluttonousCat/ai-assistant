@@ -3,7 +3,7 @@
 import argparse
 from collections import defaultdict
 import json
-from math import floor, isclose
+from math import ceil, floor, isclose
 from pathlib import Path
 
 import numpy as np
@@ -11,11 +11,12 @@ import pandas as pd
 
 from core.local_state import write_json
 from skills.quant.models import BacktestConfig
+from skills.quant.swing_exit import BAR_END_MINUTES
 from workflows.quant.inputs.v4_limits import load_limits
 from workflows.quant.studies.provenance import digest
 
 
-def audit_ledger(report, prices, boards):
+def audit_ledger(report, prices, boards, resting_bars=None):
     cfg = BacktestConfig(**report["config"]["base"])
     by_date = defaultdict(list)
     policies = {r["date"]: r.get("decision_policy", {}) for r in report["equity"]}
@@ -83,9 +84,17 @@ def audit_ledger(report, prices, boards):
                         f"Opening fill violates the signal-day price cap: {code}"
                     )
                 priced_bids += 1
+            resting = fill["reason"] == "resting_profit"
+            intraday = fill["reason"] in ("hour_support_exit", "half_volume_trim")
+            decision = pd.Timestamp(fill["decision_time"])
+            if intraday:
+                slot = BAR_END_MINUTES.index(decision.hour * 60 + decision.minute)
+                if (not report.get("swing_exit", {}).get("intraday") or fill["side"] != "sell" or slot >= 6
+                        or time != decision.normalize() + pd.Timedelta(minutes=BAR_END_MINUTES[slot+2]-30)):
+                    raise ValueError("Invalid intraday decision or execution time")
             if (
-                time.time() != pd.Timestamp("09:30").time()
-                or pd.Timestamp(fill["decision_time"]).normalize() >= time.normalize()
+                (not (resting or intraday) and time.time() != pd.Timestamp("09:30").time())
+                or (not intraday and decision.normalize() >= time.normalize())
                 or (
                     fill["observed_date"]
                     and fill["observed_date"] > fill["decision_time"][:10]
@@ -102,11 +111,28 @@ def audit_ledger(report, prices, boards):
         day = pd.Timestamp(row["date"]).normalize()
         overnight = units.copy()
         for code, fill in sorted(
-            by_date.pop(day, []), key=lambda event: event[1]["side"] != "sell"
+            by_date.pop(day, []), key=lambda event: (event[1]["time"], event[1]["side"] != "sell")
         ):
             price = prices[code].loc[day]
             selling = fill["side"] == "sell"
             expected = price.open * (1 - cfg.slippage if selling else 1 + cfg.slippage)
+            if fill["reason"] == "resting_profit":
+                stamp = pd.Timestamp(fill["time"])
+                bar = (resting_bars or {}).get((code, stamp))
+                rule = report.get("swing_exit", {})
+                expected = ceil(fill["limit_anchor"] * (1 + fill["target_pct"]) / price.scale * 100 - 1e-9) / 100
+                if (not selling or not rule.get("resting") or fill["target_pct"] not in rule["targets"]
+                        or bar is None or not np.isfinite(bar).all() or bar[0] <= expected / (1 - cfg.slippage)
+                        or fill["quantity"] > bar[1] * cfg.participation or not price.down_limit < expected < price.up_limit):
+                    raise ValueError(f"Unverified resting order: {code} {stamp}")
+            if fill["reason"] in ("hour_support_exit", "half_volume_trim"):
+                decision = pd.Timestamp(fill["decision_time"])
+                slot = BAR_END_MINUTES.index(decision.hour * 60 + decision.minute)
+                next_bar = resting_bars[(code, day + pd.Timedelta(minutes=BAR_END_MINUTES[slot+2]))]
+                prior_bar = resting_bars[(code, day + pd.Timedelta(minutes=BAR_END_MINUTES[slot+1]))]
+                expected = next_bar[2] * (1 - cfg.slippage)
+                if not np.isfinite(prior_bar[1]) or fill["quantity"] > cfg.participation * prior_bar[1] + 1e-7:
+                    raise ValueError("Intraday sale exceeds known volume")
             if not isclose(fill["price"], expected, rel_tol=1e-10):
                 raise ValueError(
                     f"Fill differs from the slipped opening price: {code} {day.date()}"
@@ -191,7 +217,17 @@ def run(panel, reports):
     boards = {m["ts_code"]: m["board"] for m in manifest["members"]}
     limits = load_limits(panel)
     limit_codes = set(limits.index.get_level_values(0).unique())
-    prices = {}
+    prices, resting_bars = {}, {}
+    resting_stamps = {(t["ts_code"], pd.Timestamp(f["time"])) for r in holdings.values()
+                      for t in r["trades"] + r["open_positions"] for f in t["fills"] if f["reason"] == "resting_profit"}
+    for report in holdings.values():
+        for pos in report["trades"] + report["open_positions"]:
+            for fill in pos["fills"]:
+                if fill["reason"] in ("hour_support_exit", "half_volume_trim"):
+                    decision = pd.Timestamp(fill["decision_time"])
+                    slot = BAR_END_MINUTES.index(decision.hour * 60 + decision.minute)
+                    resting_stamps.update((pos["ts_code"], decision.normalize() + pd.Timedelta(minutes=minute))
+                                          for minute in BAR_END_MINUTES[slot+1:slot+3])
     for batch in manifest["chunks"]:
         codes = needed.intersection(batch["codes"])
         if not codes:
@@ -200,7 +236,12 @@ def run(panel, reports):
         receipt = json.loads(path.with_suffix(".json").read_text(encoding="utf8"))
         if digest(path) != receipt["sha256"]:
             raise ValueError(f"Frozen bar shard changed: {path.name}")
-        raw = pd.read_pickle(path)["frames"]["1D"]
+        frames = pd.read_pickle(path)["frames"]
+        wanted = [(c, t) for c, t in resting_stamps if c in codes]
+        if wanted:
+            quotes = frames["30F"].set_index(["ts_code", "bar_end"])[["high", "volume", "open"]].reindex(wanted)
+            resting_bars.update(zip(quotes.index, quotes.astype(float).itertuples(index=False, name=None), strict=True))
+        raw = frames["1D"]
         for code, frame in raw.loc[raw.ts_code.isin(codes)].groupby("ts_code"):
             frame = frame.sort_values("bar_end")
             frame = frame.set_index(pd.to_datetime(frame.bar_end).dt.normalize())
@@ -216,7 +257,7 @@ def run(panel, reports):
     if set(prices) != needed:
         raise ValueError("Missing raw daily bars for a traded stock")
     result = {
-        path.name: dict(report_sha256=digest(path), **audit_ledger(r, prices, boards))
+        path.name: dict(report_sha256=digest(path), **audit_ledger(r, prices, boards, resting_bars))
         for path, r in holdings.items()
     }
     out = reports[0].parent / "ledger_audit.json"

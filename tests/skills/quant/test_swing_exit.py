@@ -1,0 +1,85 @@
+from collections import Counter
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from skills.quant.adaptive_policy import fixed_policy
+from skills.quant.adaptive_tranches import _Campaign
+from skills.quant.prepare import MarketSeries
+from skills.quant.swing_exit import SwingExit
+from skills.quant.swing_followthrough import rank_matured
+from skills.quant.tranches import TrancheConfig
+from skills.quant.v4_bid_curve import CURVES
+
+
+def position(today=False):
+    days = pd.date_range("2026-01-05 15:00", periods=2)
+    p = _Campaign({"stop": 98}, 0, (.5, .3, .2), 98)
+    entry = days[int(today)].normalize() + pd.Timedelta(hours=9, minutes=30)
+    p.inventory.buy(1000, 100000, entry.date())
+    p.peak = p.first_price = 100
+    p.buys = 1
+    p.fills.append({"time": entry.isoformat()})
+    data = {k: np.full((2, 8), val) for k, val in [
+        ("swing_open", 100.), ("swing_high", 106.), ("swing_low", 99.), ("swing_close", 104.),
+        ("swing_volume", 1e6), ("swing_stall", False),
+    ]}
+    data.update(scale=np.ones(2), down_limit=np.full(2, 90.), up_limit=np.full(2, 110.))
+    stock = SimpleNamespace(code="000001.SZ", times=days, data=data)
+    return p, stock
+
+
+def apply(rule, p, s):
+    return rule(p, s, 1, 1, fixed_policy(), s.times[0], TrancheConfig(), Counter())
+
+
+def test_resting_order_only_uses_overnight_stock_and_strict_trade_through():
+    rule = SwingExit("test", resting=True)
+    p, s = position(today=True)
+    assert apply(rule, p, s) == 0
+    p, s = position()
+    s.data["swing_high"][:] = 105.
+    assert apply(rule, p, s) == 0
+    s.data["swing_high"][1, 2] = 106.
+    assert apply(rule, p, s) > 0
+    fill = p.fills[-1]
+    assert (fill["price"], fill["quantity"], fill["time"][11:]) == (105., 500, "11:00:00")
+
+
+def test_a_fading_bar_executes_only_at_a_later_open():
+    p, s = position()
+    s.data["swing_stall"][1, 0] = True
+    s.data["swing_open"][1, 2] = 103.
+    assert apply(SwingExit("test", intraday=True), p, s) > 0
+    fill = p.fills[-1]
+    assert fill["decision_time"][11:] == "10:00:00" and fill["time"][11:] == "10:30:00"
+    assert fill["price"] == pytest.approx(103 * (1 - TrancheConfig().base.slippage))
+
+
+def test_later_high_cannot_trigger_an_earlier_trim():
+    p, s = position()
+    s.data["swing_high"][1, :7] = 104.
+    s.data["swing_stall"][1, 0] = True
+    assert apply(SwingExit("test", intraday=True), p, s) == 0
+
+
+def test_family_priority_cannot_use_current_or_future_cohort_outcomes():
+    days = pd.bdate_range("2026-01-05", periods=35)
+    clock = days + pd.Timedelta(hours=15)
+    ctx = SimpleNamespace(clock=clock, policies=dict.fromkeys(days, fixed_policy()))
+    series = []
+    for family, price in (("trend_pullback", 102.), ("base_rebound", 98.)):
+        data = {k: np.full(len(days), x) for k, x in (
+            ("open", 100.), ("scale", 1.), ("up_limit", 110.), ("down_limit", 90.),
+            ("adjusted_close", price), ("volume", 10000.))}
+        signals = [dict(i=i, family=family, score=-2., stop=98., evidence={"opening_bid_mode": "uncapped"})
+                   for i in range(len(days))]
+        series.append(MarketSeries(family, family, days[0], clock, data, signals))
+    def scores():
+        return [s["score"] for s in rank_matured(series, ctx, TrancheConfig(), CURVES[0])[0].signals if s["i"] <= 20]
+    before = scores()
+    assert before[-1] > 0
+    series[0].data["adjusted_close"][20:] = 90.
+    assert before == scores()

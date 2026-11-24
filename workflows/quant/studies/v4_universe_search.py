@@ -83,7 +83,10 @@ def _audit(report):
         raise ValueError("Portfolio P&L does not reconcile to ending NAV")
     for campaign in report["trades"] + report["open_positions"]:
         for fill in campaign["fills"]:
-            if not fill["decision_time"][:10] < fill["time"][:10]:
+            intraday = report.get("swing_exit", {}).get("intraday") and fill["side"] == "sell" and fill["reason"] in (
+                "hour_support_exit", "half_volume_trim")
+            decision, execution = fill["decision_time"], fill["time"]
+            if decision >= execution or (not intraday and decision[:10] >= execution[:10]):
                 raise ValueError("Same-session execution on a close signal")
             if (
                 fill["observed_date"]

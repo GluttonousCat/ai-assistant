@@ -62,7 +62,7 @@ def planned(next_orders, held, used_signals, cfg, policy, cash, nav):
     return reservations
 
 
-def replay(account, chosen, cfg=PLAN):
+def replay(account, chosen, cfg=PLAN, *, review_swing=None):
     clock, plans, tape = account.ctx.clock, account.ctx.policies, account.tape
     stocks = {s.code: s for s in chosen}
     at = {day: i for i, day in enumerate(clock)}
@@ -168,11 +168,19 @@ def replay(account, chosen, cfg=PLAN):
                 probes=sum(s is not None for _, s, _ in reserved),
             )
         )
-        for code, p in positions.items():
+        for code, p in list(positions.items()):
             p.add = False
             i = tape.rows[code][step]
             if i >= 0:
-                _review_close(p, stocks[code].data, i, step, policy, cfg)
+                closing_policy, closing_plan = policy, cfg
+                if review_swing is not None and step:
+                    cash += review_swing(p, stocks[code], i, step, previous, clock[step - 1], cfg, audit)
+                    if not p.inventory.units:
+                        trades.append(_report_position(p, stocks[code]))
+                        del positions[code]
+                        continue
+                    closing_policy, closing_plan = review_swing.closing_terms(p, stocks[code], i, policy, cfg)
+                _review_close(p, stocks[code].data, i, step, closing_policy, closing_plan)
         invested = sum(p.value for p in positions.values())
         nav = cash + invested
         _cap_positions(positions.values(), nav, policy.exposure_cap, step, audit)
@@ -204,6 +212,8 @@ def replay(account, chosen, cfg=PLAN):
         reservations=reservations_log,
         execution_audit=dict(audit),
     )
+    if review_swing is not None:
+        report["swing_exit"] = asdict(review_swing)
     _audit(report)
     return report
 
