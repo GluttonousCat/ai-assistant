@@ -1,4 +1,5 @@
 from collections import Counter
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -7,6 +8,7 @@ import pytest
 
 from skills.quant.adaptive_policy import fixed_policy
 from skills.quant.adaptive_tranches import _Campaign
+from skills.quant.daily_wave_exit import DailyWaveExit
 from skills.quant.prepare import MarketSeries
 from skills.quant.swing_exit import HourlyStructureExit, SwingExit
 from skills.quant.swing_followthrough import rank_matured
@@ -77,6 +79,47 @@ def test_structure_confirmation_preserves_stop_and_defers_only_rising_profit(clo
                       hour_close=np.array([[previous, close]]), hour_low=np.array([[99., last_low]]))
     HourlyStructureExit("research").review_close(p, stock, 0, 1, fixed_policy(), TrancheConfig())
     assert p.sell_reason == reason
+
+
+@pytest.mark.parametrize("close,penultimate,old_stop,reason", [
+    (99., 99., 98., "failed_daily_support"),
+    (99., 100., 98., ""),
+    (97., 99., 98., "stop_loss"),
+    (106., 105., 98., "tranche_profit_1"),
+    (106., 105., 107., "protected_stop"),
+])
+def test_daily_wave_uses_completed_closes_and_preserves_existing_stop(close, penultimate, old_stop, reason):
+    p, stock = position(today=True)
+    p.stop = old_stop
+    p.signal.update(i=0, family="trend_pullback")
+    # The third close lies after this decision.
+    stock.data.update(adjusted_close=np.array([102., close, 150.]), adjusted_high=[103., close + 1, 151.],
+                      adjusted_low=[100., close - 1, 145.], atr=[1., 1., 1.], trail_a=[98., 105., 140.],
+                      daily_wave_floor=[np.nan, min(100., close - 1), close - 1],
+                      scale_in_ready=[False] * 3, tranche_trend_failed=[False] * 3)
+    stock.data["swing_close"][1, [5, 7]] = [penultimate, close]
+    rule = DailyWaveExit("research", follow_wave=True, exit_failed_probe=True)
+    rule.review_close(p, stock, 1, 1, replace(fixed_policy(), state="balanced"), TrancheConfig())
+    assert p.sell_reason == reason
+    assert p.stop >= old_stop
+    if reason == "tranche_profit_1":
+        assert p.sell_to == 800
+        assert 100 <= p.stop < 101
+
+
+def test_daily_tail_waits_for_a_profit_fill_and_a_confirmed_close():
+    p, stock = position()
+    p.signal["i"] = 0
+    p.fills[0].update(side="buy", reason="probe")
+    stock.data.update(adjusted_close=np.array([100., 102., 104.]), adjusted_high=[103., 104., 105.])
+    p.profit_stage = 1
+    rule = DailyWaveExit("tail", follow_wave=True, after_first_sale=True)
+    assert not rule.following(p, stock.data, 2)
+    p.fills.append(dict(side="sell", reason="market_exposure_trim"))
+    assert not rule.following(p, stock.data, 2)
+    p.fills.append(dict(side="sell", reason="resting_profit"))
+    assert not rule.following(p, stock.data, 1)
+    assert rule.following(p, stock.data, 2)
 
 
 def test_family_priority_cannot_use_current_or_future_cohort_outcomes():
