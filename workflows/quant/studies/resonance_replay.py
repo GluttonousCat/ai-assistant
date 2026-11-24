@@ -57,7 +57,7 @@ def dated(frame, first, last, day):
     return frame.loc[frame[first].le(day) & (frame[last].isna() | frame[last].ge(day))]
 
 
-def select(panel, ref, stocks, ctx, spec, *, leadership=False):
+def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocation=None):
     dates = ctx.clock.normalize()
     market_returns = returns_panel(panel, spec, dates, leadership=leadership)
     names = pd.read_csv(ref / "names.csv.gz", dtype=str)
@@ -110,7 +110,10 @@ def select(panel, ref, stocks, ctx, spec, *, leadership=False):
         if leadership and setups:
             pool = data.loc[data.index.isin(eligible)]
             stats = sector_returns(pool.r20, pool.r5, industries)
-            best = allocation(((stock_index[c], group) for c, group in setups.items()), stats, day in ctx.prior_entries)
+            groups = [(stock_index[c], group) for c, group in setups.items()]
+            best = allocation(groups, stats, day in ctx.prior_entries)
+            if compare_allocation is not None:
+                compare_allocation(day, groups, stats, best)
         for code, signal in best.items():
             selected[code].append(signal)
         counts.append(dict(date=str(day.date()), universe=len(eligible), measured=audit["observed_returns"],
