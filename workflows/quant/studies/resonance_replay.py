@@ -59,7 +59,7 @@ def dated(frame, first, last, day):
 
 
 def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocation=None, hourly_rotation=False,
-           flat_probe=False, entry_min_score=RESONANCE_MIN_SCORE, inspect_screen=None):
+           flat_probe=False, entry_min_score=RESONANCE_MIN_SCORE, inspect_screen=None, weak_index_probe=False):
     dates = ctx.clock.normalize()
     market_returns = returns_panel(panel, spec, dates, leadership=leadership)
     names = pd.read_csv(ref / "names.csv.gz", dtype=str)
@@ -114,7 +114,8 @@ def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocatio
             pool = data.loc[data.index.isin(eligible)]
             stats = sector_returns(pool.r20, pool.r5, industries)
             groups = [(stock_index[c], group) for c, group in setups.items()]
-            best = allocation(groups, stats, day in ctx.prior_entries, flat_probe=flat_probe)
+            best = allocation(groups, stats, day in ctx.prior_entries, flat_probe=flat_probe,
+                              weak_index_probe=weak_index_probe)
             if compare_allocation is not None:
                 compare_allocation(day, groups, stats, best)
         if inspect_screen is not None:

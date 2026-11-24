@@ -50,6 +50,13 @@ def test_closing_allocation_interleaves_lanes_without_changing_watch_scores():
     assert list(backup) == [leader[0].code]
     assert backup[leader[0].code]["evidence"]["flat_probe_only"]
     assert not allocation([leader], stats.assign(b20=.25), False, flat_probe=True)
+    weak = setup("600003.SH", None, "weak", [10]*21, [10]*21, [10]*21, [10]*21)
+    trial = allocation([weak, gap], stats, True, weak_index_probe=True)
+    assert trial[weak[0].code]["evidence"]["half_probe"]
+    assert trial[gap[0].code]["evidence"] == orders[gap[0].code]["evidence"]
+    assert not allocation([weak], stats, True)
+    assert not allocation([weak], stats, False, weak_index_probe=True)
+    assert not allocation([weak], stats.assign(b20=.25), True, weak_index_probe=True)
     gap[0].data["adjusted_low"][-1] = 10
     assert not allocation([gap], stats, False)
 

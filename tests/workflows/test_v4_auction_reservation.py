@@ -15,3 +15,6 @@ def test_reserve_prior_close_cash_and_slots_before_pending_sales_and_refusals():
     ]
     orders = planned(signals, held, set(), cfg, policy, 17, 100)
     assert [(c, b) for c, _, b in orders] == [("B", 12.5), ("C", 4.5)]
+    signals[-1][1]["evidence"] = {"half_probe": True}
+    orders = planned(signals, held, set(), cfg, policy, 17, 100)
+    assert [(c, b) for c, _, b in orders] == [("B", 6.25), ("C", 10.75)]

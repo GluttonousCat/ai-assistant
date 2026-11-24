@@ -22,7 +22,7 @@ def sector_returns(r20, r5, industries):
     return result.loc[grouped.size().ge(4)]
 
 
-def allocation(signals, sectors, prior_entries, *, flat_probe=False):
+def allocation(signals, sectors, prior_entries, *, flat_probe=False, weak_index_probe=False):
     """Return executable setups interleaved by rank in each independent lane."""
     leaders, gaps = [], []
     for stock, group in signals:
@@ -38,7 +38,8 @@ def allocation(signals, sectors, prior_entries, *, flat_probe=False):
             leaders.append(dict(code=stock.code, sig=best, sector20=stats.r20, sector5=stats.r5,
                                 relative=prices[i] / prices[i-5] - 1 - stats.r5, effort=proof["effort_60f"],
                                 location=proof["close_location"], eligible=stats.b20 >= .5
-                                and proof.get("market") in ("strong", "neutral")))
+                                and (proof.get("market") in ("strong", "neutral")
+                                     or (weak_index_probe and proof.get("market") == "weak"))))
         native = [s for s in group if s["evidence"].get("native_pattern") == "gap_recovery"]
         if native:
             sig = max(native, key=lambda s: (s["score"], s["leg"]))
@@ -58,6 +59,11 @@ def allocation(signals, sectors, prior_entries, *, flat_probe=False):
         f["priority"] = (.35 * ranks.sector20 + .25 * ranks.sector5 + .25 * ranks.relative
                          + .075 * (ranks.effort + ranks.location))
         ranked = list(f.loc[f.eligible, ["priority", "code", "sig"]].dropna().itertuples(index=False, name=None))
+        if weak_index_probe and gaps:
+            # Keep the original bid and size for independently qualified gap entries.
+            gap_codes = {code for _, code, _ in gaps}
+            ranked = [item for item in ranked
+                      if item[1] not in gap_codes or item[2]["evidence"].get("market") != "weak"]
         if conditional and ranked:
             ranked = [min(ranked, key=lambda item: (-item[0], item[1]))]
     orders = {}
@@ -69,5 +75,7 @@ def allocation(signals, sectors, prior_entries, *, flat_probe=False):
                             "opening_bid_mode": "uncapped" if lane == "gap" else "market_bid"}
                 if conditional:
                     evidence["flat_probe_only"] = True
+                if weak_index_probe and lane == "sector" and evidence.get("market") == "weak":
+                    evidence["half_probe"] = True
                 orders[code] = {**signal, "score": priority, "evidence": evidence}
     return orders

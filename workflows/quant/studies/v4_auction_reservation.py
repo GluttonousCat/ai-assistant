@@ -27,6 +27,13 @@ from workflows.quant.studies.v4_universe_search import _audit
 from workflows.quant.studies.volume_trend_30f import PLAN
 
 
+def entry_weights(signal, policy):
+    weights = policy.entry_weights
+    if signal.get("evidence", {}).get("half_probe"):
+        return (weights[0] / 2, *weights[1:])
+    return weights
+
+
 def planned(next_orders, held, used_signals, cfg, policy, cash, nav):
     slots = max(0, cfg.base.max_positions - len(held))
     funds = min(cash, max(0, nav * policy.exposure_cap - (nav - cash)))
@@ -55,7 +62,7 @@ def planned(next_orders, held, used_signals, cfg, policy, cash, nav):
             nav
             * cfg.base.position_weight
             * policy.risk_multiplier
-            * policy.entry_weights[0],
+            * entry_weights(sig, policy)[0],
         )
         reservations.append((code, sig, budget))
         seen.add(code)
@@ -132,7 +139,7 @@ def replay(account, chosen, cfg=PLAN, *, review_swing=None):
                 if sig is None:
                     audit["reserved_unfilled_bid_or_suspension"] += 1
                     continue
-                p = _Campaign(sig, step, previous.entry_weights, sig["stop"])
+                p = _Campaign(sig, step, entry_weights(sig, previous), sig["stop"])
             used = _fill_buy(
                 p,
                 stocks[code],
