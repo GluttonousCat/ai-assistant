@@ -32,8 +32,28 @@ def test_closing_allocation_interleaves_lanes_without_changing_watch_scores():
     assert orders[leader[0].code]["score"] > orders[gap[0].code]["score"]
     assert orders[leader[0].code]["evidence"]["screen_score"] == leader[1][0]["score"] == 81
     assert set(allocation([leader, gap], stats, False)) == {"000001.SZ"}
+    assert allocation([leader, gap], stats, False, flat_probe=True) == allocation([leader, gap], stats, False)
+    assert allocation([leader], stats, True, flat_probe=True) == allocation([leader], stats, True)
+    second = setup("600002.SH", None, "strong", [10]*21, [10]*21, [10]*21, [10]*21)
+    backup = allocation([second, leader], stats, False, flat_probe=True)
+    assert list(backup) == [leader[0].code]
+    assert backup[leader[0].code]["evidence"]["flat_probe_only"]
+    assert not allocation([leader], stats.assign(b20=.25), False, flat_probe=True)
     gap[0].data["adjusted_low"][-1] = 10
     assert not allocation([gap], stats, False)
+
+
+def test_flat_probe_uses_preauction_inventory_even_when_an_exit_is_pending():
+    from types import SimpleNamespace
+    from workflows.quant.studies.v4_auction_reservation import planned
+    from workflows.quant.studies.volume_trend_30f import PLAN
+
+    order = [("600001.SH", dict(leg="hour", family="trend_pullback", score=1,
+                                 evidence={"flat_probe_only": True}))]
+    policy = fixed_policy()
+    assert len(planned(order, {}, set(), PLAN, policy, 1e6, 1e6)) == 1
+    assert not planned(order, {"600002.SH": SimpleNamespace(add=False, sell_to=0)}, set(), PLAN, policy, 1e6, 1e6)
+    assert not planned(order, {}, set(), PLAN, replace(policy, risk_multiplier=0.), 1e6, 1e6)
 
 
 def test_frozen_panel_can_include_stocks_outside_the_release_scope(monkeypatch, tmp_path):

@@ -22,7 +22,7 @@ def sector_returns(r20, r5, industries):
     return result.loc[grouped.size().ge(4)]
 
 
-def allocation(signals, sectors, prior_entries):
+def allocation(signals, sectors, prior_entries, *, flat_probe=False):
     """Return executable setups interleaved by rank in each independent lane."""
     leaders, gaps = [], []
     for stock, group in signals:
@@ -37,7 +37,7 @@ def allocation(signals, sectors, prior_entries):
             stats = sectors.loc[sector]
             leaders.append(dict(code=stock.code, sig=best, sector20=stats.r20, sector5=stats.r5,
                                 relative=prices[i] / prices[i-5] - 1 - stats.r5, effort=proof["effort_60f"],
-                                location=proof["close_location"], eligible=prior_entries and stats.b20 >= .5
+                                location=proof["close_location"], eligible=stats.b20 >= .5
                                 and proof.get("market") in ("strong", "neutral")))
         native = [s for s in group if s["evidence"].get("native_pattern") == "gap_recovery"]
         if native:
@@ -51,12 +51,15 @@ def allocation(signals, sectors, prior_entries):
                     quality = min(1, depth) + min(1, held) + .1 * sig["evidence"]["close_location"]
                     gaps.append((quality, stock.code, sig))
     ranked = []
-    if leaders:
+    conditional = flat_probe and not prior_entries and not gaps
+    if leaders and (prior_entries or conditional):
         f = pd.DataFrame(leaders)
         ranks = f[["sector20", "sector5", "relative", "effort", "location"]].rank(pct=True)
         f["priority"] = (.35 * ranks.sector20 + .25 * ranks.sector5 + .25 * ranks.relative
                          + .075 * (ranks.effort + ranks.location))
         ranked = list(f.loc[f.eligible, ["priority", "code", "sig"]].dropna().itertuples(index=False, name=None))
+        if conditional and ranked:
+            ranked = [min(ranked, key=lambda item: (-item[0], item[1]))]
     orders = {}
     for lane_no, (lane, candidates) in enumerate((("sector", ranked), ("gap", gaps))):
         for position, (_, code, signal) in enumerate(sorted(candidates, key=lambda item: (-item[0], item[1]))):
@@ -64,5 +67,7 @@ def allocation(signals, sectors, prior_entries):
             if code not in orders or orders[code]["score"] < priority:
                 evidence = {**signal["evidence"], "screen_score": signal["score"], "opportunity_lane": lane,
                             "opening_bid_mode": "uncapped" if lane == "gap" else "market_bid"}
+                if conditional:
+                    evidence["flat_probe_only"] = True
                 orders[code] = {**signal, "score": priority, "evidence": evidence}
     return orders

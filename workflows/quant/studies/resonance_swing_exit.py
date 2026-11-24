@@ -97,13 +97,13 @@ def excursions(report, series, clock):
     return rows
 
 
-def prepare(panel, ref, *, hourly_rotation=False):
+def prepare(panel, ref, *, hourly_rotation=False, flat_probe=False):
     receipt = read_json(ref / "inputs.json", strict=True)
     if any(digest(ref / k) != v for k, v in receipt["files"].items()):
         raise ValueError("Historical classifications differ from the frozen research inputs")
     stocks, ctx, _ = load_native_study(panel)
     stocks, ctx, eligible, _ = select(panel, ref, stocks, ctx, read_json(panel / "manifest.json", strict=True),
-                                      leadership=True, hourly_rotation=hourly_rotation)
+                                      leadership=True, hourly_rotation=hourly_rotation, flat_probe=flat_probe)
     return attach_bars(panel, stocks), ctx, eligible
 
 

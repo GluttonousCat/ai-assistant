@@ -46,6 +46,8 @@ def planned(next_orders, held, used_signals, cfg, policy, cash, nav):
     for code, sig in sorted(next_orders, key=lambda pair: (-pair[1]["score"], pair[0])):
         if not slots or funds <= 0 or policy.risk_multiplier <= 0:
             break
+        if held and sig.get("evidence", {}).get("flat_probe_only"):
+            continue
         if code in seen or (code, sig["family"], sig["leg"]) in used_signals:
             continue
         budget = min(
