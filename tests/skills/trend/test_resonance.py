@@ -1,6 +1,17 @@
 import pytest
+import pandas as pd
 
-from skills.trend.resonance import score_setup, sector_context
+from skills.trend.resonance import score_setup, sector_context, weak_market_sessions
+
+
+def test_market_guard_requires_both_falling_indices_and_six_weak_sessions():
+    days = pd.bdate_range("2026-03-02", periods=27)
+    index = pd.DataFrame({"sh": range(127, 100, -1), "sz": range(87, 60, -1)}, index=days)
+    advance = pd.Series(.5, index=days)
+    advance.iloc[-6:] = .45
+    paused = weak_market_sessions(index, advance)
+    assert not paused.iloc[-2] and paused.iloc[-1]
+    assert not weak_market_sessions(index.assign(sz=100), advance).iloc[-1]
 
 
 def sample(moves, index=0):
@@ -27,6 +38,22 @@ def test_thin_sector_or_weak_participation_cannot_be_rescued_by_the_index():
     context, audit = sample([(-.2, -.1)] * 6 + [(2, .5)] * 4, index=2)
     assert not audit["stress"] and not context
     assert not sample([(1, 0)] * 3 + [(-1, 0)] * 2)[0].get("600000.SH")
+
+
+def test_hourly_confirmation_excludes_self_and_keeps_daily_sector_scores():
+    codes = [f"600{i:03}.SH" for i in range(10)]
+    members = [{"ts_code": c} for c in codes]
+    industries = {c: "a" if i < 5 else "b" for i, c in enumerate(codes)}
+    moves = {c: (1 if i >= 3 else -1, 1 if i >= 2 else -1) for i, c in enumerate(codes)}
+    args = members, moves, industries, {"000001.SH": .1}
+    old, _ = sector_context(*args)
+    new, _ = sector_context(*args, hourly_rotation=True)
+    assert codes[0] not in old and new[codes[0]]["breadth"] == .75
+    assert new[codes[0]]["daily_peer_breadth"] == .5
+    assert codes[3] not in new
+    assert old[codes[-1]] == new[codes[-1]]
+    weak = {c: (d, -1 if i >= 5 else h) for i, (c, (d, h)) in enumerate(moves.items())}
+    assert codes[0] not in sector_context(members, weak, industries, args[-1], hourly_rotation=True)[0]
 
 
 def test_widespread_small_losses_pause_even_when_index_is_positive():

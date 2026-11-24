@@ -12,6 +12,7 @@ from core.local_state import file_lock, read_json, write_json
 from skills.quant.adaptive_tranches import AdaptiveTape
 from skills.quant.swing_exit import BAR_END_MINUTES, SwingExit
 from skills.quant.swing_followthrough import rank_matured
+from skills.trend.resonance import weak_market_sessions
 from workflows.quant.backtests.mtf import window_series
 from workflows.quant.inputs.swing_bars import attach_bars
 from workflows.quant.studies.provenance import digest
@@ -96,13 +97,13 @@ def excursions(report, series, clock):
     return rows
 
 
-def prepare(panel, ref):
+def prepare(panel, ref, *, hourly_rotation=False):
     receipt = read_json(ref / "inputs.json", strict=True)
     if any(digest(ref / k) != v for k, v in receipt["files"].items()):
         raise ValueError("Historical classifications differ from the frozen research inputs")
     stocks, ctx, _ = load_native_study(panel)
     stocks, ctx, eligible, _ = select(panel, ref, stocks, ctx, read_json(panel / "manifest.json", strict=True),
-                                      leadership=True)
+                                      leadership=True, hourly_rotation=hourly_rotation)
     return attach_bars(panel, stocks), ctx, eligible
 
 
@@ -215,12 +216,7 @@ def compare_full(panel, output, data):
     write_json(output / "full_comparison.json", dict(selection=selection["selected"], accounts=rows))
 
 
-def market_guard(reference, control, output, panel, data):
-    stocks, ctx, eligible = data
-    selected = read_json(output / "selection.json", strict=True)["selected"]
-    rule = SwingExit(**selected)
-    ctx, plan = exit_terms(ctx, "keep_tail", PLAN)
-    market = pd.read_pickle(panel / "context.pkl")["market"]
+def guarded_context(reference, control, ctx):
     days = ctx.clock.normalize()
     index = pd.read_pickle(reference / "indices.pkl")
     index = index[index.bar_end.dt.hour.eq(15)].pivot(index="bar_end", columns="ts_code", values="close")
@@ -230,12 +226,19 @@ def market_guard(reference, control, output, panel, data):
     advance = pd.Series({pd.Timestamp(r["date"]): r["day"]["advance"] for r in breadth}).reindex(days)
     if index.isna().any().any() or advance.iloc[1:].isna().any():
         raise ValueError("Broad-market protection requires complete index and breadth history")
-    ma = index.rolling(21).mean()
-    falling = (index.lt(ma) & ma.diff(5).lt(0)).all(axis=1)
-    weak_days = advance.lt(.5).where(advance.notna()).rolling(10).sum()
-    paused = falling & weak_days.ge(6)
+    paused = weak_market_sessions(index, advance)
     policies = {d: replace(p, risk_multiplier=0., allow_add=False) if paused.at[d] else p for d,p in ctx.policies.items()}
-    guarded = replace(ctx, policies=policies)
+    return replace(ctx, policies=policies), paused
+
+
+def market_guard(reference, control, output, panel, data):
+    stocks, ctx, eligible = data
+    selected = read_json(output / "selection.json", strict=True)["selected"]
+    rule = SwingExit(**selected)
+    ctx, plan = exit_terms(ctx, "keep_tail", PLAN)
+    market = pd.read_pickle(panel / "context.pkl")["market"]
+    days = ctx.clock.normalize()
+    guarded, paused = guarded_context(reference, control, ctx)
     source = rank_matured(stocks, ctx, plan, _curve("original")) if rule.followthrough else stocks
     paths, scores = [], {}
     guard_dir = output / "market_guard"

@@ -8,7 +8,7 @@ import pytest
 from skills.quant.adaptive_policy import fixed_policy
 from skills.quant.adaptive_tranches import _Campaign
 from skills.quant.prepare import MarketSeries
-from skills.quant.swing_exit import SwingExit
+from skills.quant.swing_exit import HourlyStructureExit, SwingExit
 from skills.quant.swing_followthrough import rank_matured
 from skills.quant.tranches import TrancheConfig
 from skills.quant.v4_bid_curve import CURVES
@@ -63,6 +63,20 @@ def test_later_high_cannot_trigger_an_earlier_trim():
     s.data["swing_high"][1, :7] = 104.
     s.data["swing_stall"][1, 0] = True
     assert apply(SwingExit("test", intraday=True), p, s) == 0
+
+
+@pytest.mark.parametrize("close,previous,last_low,reason", [
+    (99., 99., 98., "signal_body_failed"), (99., 101., 98., ""),
+    (97., 96., 95., "stop_loss"), (112., 110., 109., ""), (112., 110., 98., "tranche_profit_1"),
+])
+def test_structure_confirmation_preserves_stop_and_defers_only_rising_profit(close, previous, last_low, reason):
+    p, stock = position()
+    p.signal.update(family="trend_pullback", body_floor=100.)
+    stock.data.update(adjusted_close=[close], adjusted_high=[close + 1], trail_a=[99.], atr=[1.],
+                      tranche_trend_failed=[False], scale_in_ready=[False],
+                      hour_close=np.array([[previous, close]]), hour_low=np.array([[99., last_low]]))
+    HourlyStructureExit("research").review_close(p, stock, 0, 1, fixed_policy(), TrancheConfig())
+    assert p.sell_reason == reason
 
 
 def test_family_priority_cannot_use_current_or_future_cohort_outcomes():

@@ -8,6 +8,10 @@ def hourly_returns(codes, cutoff, previous, prior_bar):
     return repository.hourly_returns(codes, cutoff, previous, prior_bar)
 
 
+def previous_screen_breadth(start, end):
+    return repository.previous_screen_breadth(start, end)
+
+
 def scan_inputs(codes, start, end):
     return repository.inputs(codes, start, end)
 

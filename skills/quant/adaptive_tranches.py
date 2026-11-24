@@ -258,7 +258,7 @@ def _fill_sell(p, stock, i, when, policy, decision_time, base, audit):
     return value - fee
 
 
-def _review_close(p, d, i, step, policy, cfg):
+def _review_close(p, d, i, step, policy, cfg, *, defer_profit=False):
     base = cfg.base
     family = p.signal["family"]
     close = d["adjusted_close"][i]
@@ -296,14 +296,15 @@ def _review_close(p, d, i, step, policy, cfg):
     atr = d["atr"][i]
     eps = 1e-8 * atr if isfinite(atr) else 1e-10 * close
     if p.profit_stage < 2 and gain_pct + 1e-8 >= policy.take_profit_pct[p.profit_stage]:
-        if not p.exit_weights:
-            p.exit_weights = policy.exit_weights
-            p.profit_units = inv.units
-            p.anchor = anchor
-        p.profit_stage += 1
-        remaining = p.profit_units * (1 - sum(p.exit_weights[: p.profit_stage]))
-        if inv.units > remaining:
-            p.reduce_to(remaining, f"tranche_profit_{p.profit_stage}", step)
+        if not defer_profit:
+            if not p.exit_weights:
+                p.exit_weights = policy.exit_weights
+                p.profit_units = inv.units
+                p.anchor = anchor
+            p.profit_stage += 1
+            remaining = p.profit_units * (1 - sum(p.exit_weights[: p.profit_stage]))
+            if inv.units > remaining:
+                p.reduce_to(remaining, f"tranche_profit_{p.profit_stage}", step)
     elif not p.locked and p.buys < 3 and policy.allow_add and d["scale_in_ready"][i]:
         p.add = bool(
             close > p.highest_buy + eps

@@ -5,7 +5,9 @@ from statistics import median
 
 from skills.trend import RESONANCE_MIN_SCORE
 
-VERSION = "60f-resonance-v1.2"
+RELEASE = "v1.3"
+VERSION = "60f-resonance-" + RELEASE
+EXECUTION = "hourly-participation-1"
 MODE = "resonance"
 BENCHMARKS = {
     "000001.SH": "上证指数", "399001.SZ": "深证成指", "399006.SZ": "创业板指",
@@ -29,7 +31,7 @@ def breadth(values):
     return {"advance": sum(v > 0 for v in values) / len(values), "median_pct": median(values)}
 
 
-def sector_context(members, returns, industries, index_returns):
+def sector_context(members, returns, industries, index_returns, *, hourly_rotation=False):
     groups = defaultdict(list)
     boards = defaultdict(list)
     for m in members:
@@ -88,6 +90,7 @@ def sector_context(members, returns, industries, index_returns):
         if peers < 3 or peers < .8 * (len(codes) - 1):
             continue
         advances = sum(valid[c][0] > 0 for c in observed)
+        hour_advances = sum(valid[c][1] > 0 for c in observed) if hourly_rotation else 0
         for c in observed:
             benchmark = benchmark_for(c)
             idx = index_returns.get(benchmark)
@@ -98,6 +101,12 @@ def sector_context(members, returns, industries, index_returns):
             # A falling index needs stronger confirmation from individual stocks.
             strong_recovery = (advancing >= .65 and board["day"]["advance"] >= .70
                                and board["hour"]["advance"] >= .60 and board["hour"]["median_pct"] > 0)
+            rotation = False
+            if advancing <= .5 and hourly_rotation:
+                hour_peers = (hour_advances - int(valid[c][1] > 0)) / peers
+                rotation = hour_peers > .5 and board["hour"]["advance"] > .5 and board["hour"]["median_pct"] > 0
+                if rotation:
+                    daily_peers, advancing = advancing, hour_peers
             if (advancing <= .5 or board["day"]["advance"] <= .5 or board["day"]["median_pct"] <= 0
                     or (board["hour"]["advance"] <= .30 and board["hour"]["median_pct"] <= -.4)
                     or (idx < -.3 and board["day"]["advance"] < .65)
@@ -105,6 +114,8 @@ def sector_context(members, returns, industries, index_returns):
                 continue
             context[c] = dict(sector=sector, peers=peers, breadth=advancing, benchmark=benchmark,
                               board_advance=board["day"]["advance"], index_change_pct=idx)
+            if rotation:
+                context[c].update(breadth_period="60F", daily_peer_breadth=daily_peers)
     return context, audit
 
 
@@ -123,5 +134,13 @@ def score_setup(evidence, context):
 
 
 def describe(ctx):
-    return (f"{ctx['sector']}同行上涨 {ctx['breadth']:.0%}（{ctx['peers']}只），"
+    period = "最近60F" if ctx.get("breadth_period") == "60F" else "日内"
+    return (f"{ctx['sector']}{period}同行上涨 {ctx['breadth']:.0%}（{ctx['peers']}只），"
             f"{BENCHMARKS[ctx['benchmark']]} {ctx['index_change_pct']:+.2f}%，对应市场上涨 {ctx['board_advance']:.0%}")
+
+
+def weak_market_sessions(index, advance):
+    ma = index.rolling(21).mean()
+    falling = (index.lt(ma) & ma.diff(5).lt(0)).all(axis=1)
+    weak_days = advance.lt(.5).where(advance.notna()).rolling(10).sum()
+    return falling & weak_days.ge(6)

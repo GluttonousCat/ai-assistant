@@ -5,7 +5,7 @@ from math import ceil, floor, isfinite
 import numpy as np
 import pandas as pd
 
-from skills.quant.adaptive_tranches import _minimum_order
+from skills.quant.adaptive_tranches import _minimum_order, _review_close
 
 
 BAR_END_MINUTES = (600, 630, 660, 690, 810, 840, 870, 900)
@@ -38,6 +38,10 @@ class SwingExit:
             return policy, plan
         return replace(policy, take_profit_pct=(10., 20.)), replace(
             plan, base=replace(plan.base, max_holding_bars=30))
+
+    def review_close(self, p, stock, i, step, policy, plan):
+        policy, plan = self.closing_terms(p, stock, i, policy, plan)
+        _review_close(p, stock.data, i, step, policy, plan)
 
     def __call__(self, p, stock, i, step, previous, decision, cfg, audit):
         day = stock.times[i].normalize()
@@ -160,3 +164,23 @@ class SwingExit:
             audit["sell_resting_profit"] += 1
             return value - fee
         return 0.
+
+
+@dataclass(frozen=True)
+class HourlyStructureExit(SwingExit):
+    cut_broken_body: bool = True
+    hold_rising_pair: bool = True
+
+    def review_close(self, p, stock, i, step, policy, plan):
+        d = stock.data
+        previous, last = d["hour_close"][i, -2:]
+        prior_low, last_low = d["hour_low"][i, -2:]
+        cost = p.inventory.cost / p.inventory.units
+        close = d["adjusted_close"][i]
+        rising = self.hold_rising_pair and close > cost and last > previous and last_low > prior_low
+        policy, plan = self.closing_terms(p, stock, i, policy, plan)
+        _review_close(p, d, i, step, policy, plan, defer_profit=rising)
+        floor_price = p.signal.get("body_floor", np.nan)
+        if (self.cut_broken_body and close < cost and previous < floor_price and last < floor_price
+                and p.sell_to != 0):
+            p.reduce_to(0., "signal_body_failed", step)

@@ -1,7 +1,7 @@
 """Read-only quant application service; simulations stay in offline jobs."""
 
 from tools.market.backtest_data import list_runs, load_run
-from skills.quant.resonance_allocation import REVISION
+from skills.trend.resonance import EXECUTION, RELEASE
 
 
 RETURN_TARGET = {"minimum_net_pct": 8, "minimum_excess_pp": 5}
@@ -15,8 +15,8 @@ def return_target(net_pct, benchmark_pct):
 
 
 def strategies():
-    return [{"id": "dual_volume_release", "name": "60F 双形态", "version": "v1.2", "timeframes": ["60F"],
-             "allocation_revision": REVISION, "return_target": dict(RETURN_TARGET)}]
+    return [{"id": "dual_volume_release", "name": "60F 双形态", "version": RELEASE, "timeframes": ["60F"],
+             "allocation_revision": EXECUTION, "return_target": dict(RETURN_TARGET)}]
 
 
 def results(limit=50):

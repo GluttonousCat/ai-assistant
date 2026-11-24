@@ -172,15 +172,15 @@ def replay(account, chosen, cfg=PLAN, *, review_swing=None):
             p.add = False
             i = tape.rows[code][step]
             if i >= 0:
-                closing_policy, closing_plan = policy, cfg
                 if review_swing is not None and step:
                     cash += review_swing(p, stocks[code], i, step, previous, clock[step - 1], cfg, audit)
                     if not p.inventory.units:
                         trades.append(_report_position(p, stocks[code]))
                         del positions[code]
                         continue
-                    closing_policy, closing_plan = review_swing.closing_terms(p, stocks[code], i, policy, cfg)
-                _review_close(p, stocks[code].data, i, step, closing_policy, closing_plan)
+                    review_swing.review_close(p, stocks[code], i, step, policy, cfg)
+                else:
+                    _review_close(p, stocks[code].data, i, step, policy, cfg)
         invested = sum(p.value for p in positions.values())
         nav = cash + invested
         _cap_positions(positions.values(), nav, policy.exposure_cap, step, audit)

@@ -58,7 +58,7 @@ def test_unknown_result_and_invalid_pagination(monkeypatch):
 def test_official_catalog_exposes_only_the_released_strategy():
     rows = client().get("/api/v1/quant/strategies").json()["data"]
     assert [(row["id"], row["version"], row["timeframes"]) for row in rows] == [
-        ("dual_volume_release", "v1.2", ["60F"])
+        ("dual_volume_release", "v1.3", ["60F"])
     ]
 
 

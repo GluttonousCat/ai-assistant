@@ -8,11 +8,11 @@ import pandas as pd
 
 from core.config import get_config
 from core.local_state import read_json
-from skills.quant.resonance_allocation import REVISION, allocation, sector_strength
+from skills.quant.resonance_allocation import allocation, sector_strength
 from skills.quant.v4_bid_curve import declare_limits
 from skills.quant.v4_native_patterns import native_orders
 from skills.trend import RESONANCE_MIN_SCORE
-from skills.trend.resonance import MODE, describe, score_setup
+from skills.trend.resonance import EXECUTION, MODE, RELEASE, describe, score_setup
 from workflows.market.resonance import market_context
 from skills.trend.release_screen import LABELS, VERSION
 from skills.trend.volume_trend import _market_state
@@ -179,8 +179,8 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
     policy_ctx, _ = exit_terms(ctx, "keep_tail", PLAN)
     day = pd.Timestamp(end)
     policy = policy_ctx.policies[day]
-    context, breadth = market_context(members, ctx.clock[-1])
-    if breadth.get("stress"):
+    context, breadth = market_context(members, ctx.clock[-1], closing_guard=True)
+    if breadth.get("stress") or breadth.get("guard_paused"):
         policy = replace(policy, risk_multiplier=0.0, allow_add=False)
     selected = selected_signals(stocks, day, context)
     orders = closing_orders(selected, members, ctx)
@@ -256,8 +256,8 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
     )
     metadata = dict(
         **stats,
-        config=dict(selection_mode=MODE, risk_setups=True, release_label="v1.2", universe_scope="sh_sz_non_st",
-                    allocation_revision=REVISION),
+        config=dict(selection_mode=MODE, risk_setups=True, release_label=RELEASE, universe_scope="sh_sz_non_st",
+                    allocation_revision=EXECUTION, position_weight=.15, hourly_support=True),
         start=START,
         factor_latest=end,
         price_basis="forward_asof",

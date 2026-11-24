@@ -84,7 +84,7 @@ def test_close_digest_labels_the_frozen_version():
     from skills.trend.release_screen import VERSION
 
     day = date(2026, 11, 20)
-    for version, label in [(VERSION, "v1.2"), ("60f-resonance-v1.1", "v1.1"), ("60f-dual-volume-v1.0", "v1.0"), ("dual-setups-v4.1", "其他版本"),
+    for version, label in [(VERSION, "v1.3"), ("60f-resonance-v1.2", "v1.2"), ("60f-resonance-v1.1", "v1.1"), ("60f-dual-volume-v1.0", "v1.0"), ("dual-setups-v4.1", "其他版本"),
                            ("experimental-v4", "其他版本"), (None, "版本未记录")]:
         snapshot = {"as_of": f"{day} 15:00:00", "version": version}
         assert f"筛选策略 {label}</p>" in render_html(snapshot, [], day)

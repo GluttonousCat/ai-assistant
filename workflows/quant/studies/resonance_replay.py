@@ -57,7 +57,7 @@ def dated(frame, first, last, day):
     return frame.loc[frame[first].le(day) & (frame[last].isna() | frame[last].ge(day))]
 
 
-def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocation=None):
+def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocation=None, hourly_rotation=False):
     dates = ctx.clock.normalize()
     market_returns = returns_panel(panel, spec, dates, leadership=leadership)
     names = pd.read_csv(ref / "names.csv.gz", dtype=str)
@@ -96,7 +96,7 @@ def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocatio
         moves = dict(zip(measured.index, measured.itertuples(index=False, name=None), strict=True))
         industries = dict(zip(sw.ts_code, sw.l2_name))
         sector, audit = sector_context([by_code[c] for c in eligible], moves,
-                                       industries, index_moves.loc[day].to_dict())
+                                       industries, index_moves.loc[day].to_dict(), hourly_rotation=hourly_rotation)
         if audit["stress"]:
             policies[day] = replace(policies[day], risk_multiplier=0.0, allow_add=False)
         best = {}

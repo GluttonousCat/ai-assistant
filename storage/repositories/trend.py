@@ -92,6 +92,23 @@ def hourly_returns(codes, cutoff, previous, prior_bar):
     return {r["ts_code"]: (r["day_pct"], r["hour_pct"]) for r in rows}
 
 
+def previous_screen_breadth(start, end):
+    with PgClient(read_only=True) as pg:
+        seed = pg.fetch_one("""
+            SELECT payload->'guard_seed' AS days FROM stock.backtest_run
+            WHERE strategy_id='dual_volume_release' AND universe_mode='combined'
+              AND end_date<=%s AND payload ? 'guard_seed'
+            ORDER BY end_date DESC,created_at DESC LIMIT 1""", (end,)) if pg.table_exists("stock", "backtest_run") else None
+        rows = pg.fetch_all("""
+            SELECT DISTINCT ON (as_of::date) as_of::date AS day,
+                   (metadata#>>'{market_breadth,day,advance}')::float AS advance
+            FROM stock.trend_scan WHERE as_of::date BETWEEN %s AND %s
+              AND metadata#>>'{market_breadth,day,advance}' IS NOT NULL
+              AND metadata#>>'{config,universe_scope}'='sh_sz_non_st'
+            ORDER BY as_of::date,created_at DESC""", (start, end)) if pg.table_exists("stock", "trend_scan") else []
+    return {**((seed or {}).get("days") or {}), **{str(r["day"]): r["advance"] for r in rows}}
+
+
 def inputs(codes: list[str], start: str, end: str):
     with PgClient(read_only=True) as pg:
         return pg.fetch_df_stream(
@@ -196,15 +213,16 @@ def published_chart_events(run_id, code):
                 SELECT DISTINCT ON (scan.as_of,scan.version) scan.run_id,scan.version,scan.as_of,scan.created_at
                 FROM anchor JOIN stock.trend_scan scan ON scan.as_of <= anchor.as_of
                     AND scan.created_at <= anchor.created_at
-                    AND (scan.version=anchor.version OR (anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2')
-                         AND (scan.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1') OR scan.version='60f-resonance-v1.1')))
+                    AND (scan.version=anchor.version OR (anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3')
+                         AND scan.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1','60f-resonance-v1.1'))
+                         OR (anchor.version='60f-resonance-v1.3' AND scan.version='60f-resonance-v1.2'))
                 ORDER BY scan.as_of,scan.version,scan.created_at DESC,scan.run_id DESC
             ), snapshots AS (
                 SELECT runs.*,signal.payload FROM runs
                 JOIN stock.trend_signal signal ON signal.run_id=runs.run_id AND signal.ts_code=%s
             ), baseline AS (
                 SELECT s.* FROM snapshots s, anchor
-                WHERE anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2') AND s.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1')
+                WHERE anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3') AND s.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1')
                 ORDER BY as_of DESC,created_at DESC,run_id DESC LIMIT 1
             ), events AS (
                 SELECT version,payload#>>'{trend60,origin}' AS origin,payload->>'bar_end' AS at,
@@ -213,7 +231,7 @@ def published_chart_events(run_id, code):
                 UNION ALL
                 SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,false
                 FROM snapshots CROSS JOIN LATERAL jsonb_array_elements(payload->'screen_events') e
-                WHERE version IN ('60f-resonance-v1.1','60f-resonance-v1.2')
+                WHERE version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3')
                 UNION ALL
                 SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,true
                 FROM baseline CROSS JOIN LATERAL jsonb_array_elements(payload->'screen_events') e

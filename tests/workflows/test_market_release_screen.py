@@ -118,7 +118,7 @@ def test_release_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
     monkeypatch.setattr(
         release_screen,
         "market_context",
-        lambda *args: ({stock.code: dict(breadth=.8, board_advance=.7, index_change_pct=.1,
+        lambda *args, **kw: ({stock.code: dict(breadth=.8, board_advance=.7, index_change_pct=.1,
                                          benchmark="000001.SH", sector="制造", peers=10)}, {}),
     )
     monkeypatch.setattr(release_screen, "declare_limits", lambda stocks, *args: stocks)
