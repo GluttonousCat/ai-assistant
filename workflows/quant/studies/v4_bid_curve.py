@@ -36,7 +36,7 @@ SOURCES = (
 CUTOFF = "2026-06-30"
 
 
-def run_report(account, chosen, curve, cap_gap=False, plan=PLAN, start=None, *, review_swing=None):
+def run_report(account, chosen, curve, cap_gap=False, plan=PLAN, start=None, *, review_swing=None, holding_caps=None):
     ctx, tape = account.ctx, account.tape
     orders = declare_limits(chosen, ctx.policies, curve, cap_gap=cap_gap)
     if start:
@@ -45,7 +45,8 @@ def run_report(account, chosen, curve, cap_gap=False, plan=PLAN, start=None, *, 
         ctx = replace(ctx, clock=clock)
         tape = AdaptiveTape(orders, clock)
     wrapped = DeclaredBidTape(tape, plan.base.slippage)
-    return replay(SimpleNamespace(ctx=ctx, tape=wrapped), orders, plan, review_swing=review_swing)
+    return replay(SimpleNamespace(ctx=ctx, tape=wrapped), orders, plan, review_swing=review_swing,
+                  holding_caps=holding_caps)
 
 
 def _match(report, frozen, through):

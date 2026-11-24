@@ -71,7 +71,7 @@ def planned(next_orders, held, used_signals, cfg, policy, cash, nav):
     return reservations
 
 
-def replay(account, chosen, cfg=PLAN, *, review_swing=None):
+def replay(account, chosen, cfg=PLAN, *, review_swing=None, holding_caps=None):
     clock, plans, tape = account.ctx.clock, account.ctx.policies, account.tape
     stocks = {s.code: s for s in chosen}
     at = {day: i for i, day in enumerate(clock)}
@@ -192,7 +192,10 @@ def replay(account, chosen, cfg=PLAN, *, review_swing=None):
                     _review_close(p, stocks[code].data, i, step, policy, cfg)
         invested = sum(p.value for p in positions.values())
         nav = cash + invested
-        _cap_positions(positions.values(), nav, policy.exposure_cap, step, audit)
+        holding_cap = policy.exposure_cap if holding_caps is None else holding_caps[end.normalize()]
+        if not 0 <= holding_cap <= 1:
+            raise ValueError("Holding exposure cap must be between zero and one")
+        _cap_positions(positions.values(), nav, holding_cap, step, audit)
         equity.append(
             dict(
                 date=str(end.date()),
@@ -203,6 +206,8 @@ def replay(account, chosen, cfg=PLAN, *, review_swing=None):
                 decision_policy=asdict(policy),
             )
         )
+        if holding_caps is not None:
+            equity[-1]["holding_cap"] = holding_cap
     opened = [_report_position(p, stocks[c]) for c, p in positions.items()]
     metrics = summarize(equity, trades, cfg.base.initial_cash, len(opened))
     metrics.update(
