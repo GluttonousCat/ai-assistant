@@ -9,6 +9,31 @@ from skills.trend.digest import select_stocks
 from skills.trend.release_screen import chart, chart_config
 from workflows.market import release_screen
 from workflows.quant.inputs.v4_context import V4Context
+from skills.quant.resonance_allocation import allocation, sector_strength
+
+
+def test_closing_allocation_interleaves_lanes_without_changing_watch_scores():
+    from types import SimpleNamespace
+
+    stats = sector_strength(pd.DataFrame([[100] * 4, [110] * 4, [120] * 4],
+                                        columns=list("abcd")), dict.fromkeys("abcd", "电子"))
+    assert stats.loc["电子", "b20"] == 1
+    def setup(code, pattern, market, prices, high, low, opening):
+        evidence = dict(native_pattern=pattern, resonance={"sector": "电子"}, market=market,
+                        effort_60f=1, close_location=.9)
+        stock = SimpleNamespace(code=code, data=dict(adjusted_close=np.array(prices), adjusted_high=np.array(high),
+                                adjusted_low=np.array(low), adjusted_open=np.array(opening)))
+        return stock, [dict(i=20, score=81, leg="a", evidence=evidence)]
+
+    leader = setup("600001.SH", None, "strong", [10]*21, [10]*21, [10]*21, [10]*21)
+    gap = setup("000001.SZ", "gap_recovery", "weak", [10]*20+[11], [12]*20+[11], [10]*20+[10.5], [10]*20+[11])
+    orders = allocation([leader, gap], stats, True)
+    assert [orders[s.code]["evidence"]["opportunity_lane"] for s, _ in (leader, gap)] == ["sector", "gap"]
+    assert orders[leader[0].code]["score"] > orders[gap[0].code]["score"]
+    assert orders[leader[0].code]["evidence"]["screen_score"] == leader[1][0]["score"] == 81
+    assert set(allocation([leader, gap], stats, False)) == {"000001.SZ"}
+    gap[0].data["adjusted_low"][-1] = 10
+    assert not allocation([gap], stats, False)
 
 
 def test_frozen_panel_can_include_stocks_outside_the_release_scope(monkeypatch, tmp_path):

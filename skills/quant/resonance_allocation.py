@@ -1,0 +1,68 @@
+"""Rank next-open orders separately from the public hourly watch score."""
+from math import isfinite
+
+import pandas as pd
+
+
+REVISION = "sector-gap-1"
+
+
+def sector_strength(prices, industries):
+    """Input columns are stocks; rows are closes at D-20, D-5 and D."""
+    if len(prices) != 3:
+        raise ValueError("Expected three dated close observations")
+    return sector_returns(prices.iloc[2] / prices.iloc[0] - 1, prices.iloc[2] / prices.iloc[1] - 1, industries)
+
+
+def sector_returns(r20, r5, industries):
+    frame = pd.DataFrame({"r20": r20, "r5": r5, "sector": pd.Series(industries, dtype=object)}).dropna()
+    grouped = frame.groupby("sector")
+    result = grouped[["r20", "r5"]].median()
+    result["b20"] = frame.r20.gt(0).groupby(frame.sector).mean()
+    return result.loc[grouped.size().ge(4)]
+
+
+def allocation(signals, sectors, prior_entries):
+    """Return executable setups interleaved by rank in each independent lane."""
+    leaders, gaps = [], []
+    for stock, group in signals:
+        best = max(group, key=lambda s: (s["score"], s["leg"]))
+        i = best["i"]
+        if i < 20:
+            continue
+        prices = stock.data["adjusted_close"]
+        proof = best["evidence"]
+        sector = proof["resonance"]["sector"]
+        if sector in sectors.index:
+            stats = sectors.loc[sector]
+            leaders.append(dict(code=stock.code, sig=best, sector20=stats.r20, sector5=stats.r5,
+                                relative=prices[i] / prices[i-5] - 1 - stats.r5, effort=proof["effort_60f"],
+                                location=proof["close_location"], eligible=prior_entries and stats.b20 >= .5
+                                and proof.get("market") in ("strong", "neutral")))
+        native = [s for s in group if s["evidence"].get("native_pattern") == "gap_recovery"]
+        if native:
+            sig = max(native, key=lambda s: (s["score"], s["leg"]))
+            prior = prices[i-1]
+            depth = 1 - prior / max(stock.data["adjusted_high"][i-20:i])
+            opening_gap = stock.data["adjusted_open"][i] - prior
+            if depth >= .14 and opening_gap > 0:
+                held = (stock.data["adjusted_low"][i] - prior) / opening_gap
+                if isfinite(held) and held >= .50:
+                    quality = min(1, depth) + min(1, held) + .1 * sig["evidence"]["close_location"]
+                    gaps.append((quality, stock.code, sig))
+    ranked = []
+    if leaders:
+        f = pd.DataFrame(leaders)
+        ranks = f[["sector20", "sector5", "relative", "effort", "location"]].rank(pct=True)
+        f["priority"] = (.35 * ranks.sector20 + .25 * ranks.sector5 + .25 * ranks.relative
+                         + .075 * (ranks.effort + ranks.location))
+        ranked = list(f.loc[f.eligible, ["priority", "code", "sig"]].dropna().itertuples(index=False, name=None))
+    orders = {}
+    for lane_no, (lane, candidates) in enumerate((("sector", ranked), ("gap", gaps))):
+        for position, (_, code, signal) in enumerate(sorted(candidates, key=lambda item: (-item[0], item[1]))):
+            priority = -position - lane_no / 2
+            if code not in orders or orders[code]["score"] < priority:
+                evidence = {**signal["evidence"], "screen_score": signal["score"], "opportunity_lane": lane,
+                            "opening_bid_mode": "uncapped" if lane == "gap" else "market_bid"}
+                orders[code] = {**signal, "score": priority, "evidence": evidence}
+    return orders

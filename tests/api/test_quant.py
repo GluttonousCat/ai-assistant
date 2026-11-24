@@ -62,6 +62,16 @@ def test_official_catalog_exposes_only_the_released_strategy():
     ]
 
 
+@pytest.mark.parametrize(("net", "benchmark", "met"), [
+    (8.0, 3.0, True), (8.0, 3.01, False), (7.99, -12.0, False), (13.0, 8.0, True),
+])
+def test_absolute_return_target_requires_both_conditions(net, benchmark, met):
+    from skills.quant.service import return_target
+
+    assert return_target(net, benchmark) == {"minimum_net_pct": 8, "minimum_excess_pp": 5, "met": met}
+    assert return_target(net, None) is None
+
+
 def test_detail_reads_only_requested_page(monkeypatch):
     seen = []
 

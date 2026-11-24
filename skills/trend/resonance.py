@@ -7,7 +7,6 @@ from skills.trend import RESONANCE_MIN_SCORE
 
 VERSION = "60f-resonance-v1.2"
 MODE = "resonance"
-RELEASE_BID_CURVE = "deep_discount"
 BENCHMARKS = {
     "000001.SH": "上证指数", "399001.SZ": "深证成指", "399006.SZ": "创业板指",
     "000688.SH": "科创50", "899050.BJ": "北证50",

@@ -12,7 +12,8 @@ from core.config import get_config
 from core.local_state import file_lock, read_json, write_json
 from core.paths import project_root
 from skills.quant.adaptive_tranches import AdaptiveTape
-from skills.trend.resonance import RELEASE_BID_CURVE, sector_context
+from skills.quant.resonance_allocation import REVISION, allocation, sector_returns
+from skills.trend.resonance import sector_context
 from tools.market.backtest_data import publish_run
 from tools.market.universe import risk_name, strategy_member
 from workflows.market.release_screen import rated_signal
@@ -26,7 +27,7 @@ from workflows.quant.studies.v4_portfolio_audit import run as audit_reports
 from workflows.quant.studies.volume_trend_30f import PLAN
 
 
-def returns_panel(panel, spec, dates):
+def returns_panel(panel, spec, dates, *, leadership=False):
     parts = []
     for shard in spec["chunks"]:
         path = panel / shard["file"]
@@ -39,12 +40,16 @@ def returns_panel(panel, spec, dates):
             frame["adjusted"] = frame.close * frame.adj_factor
             return frame.pivot(index="day", columns="ts_code", values="adjusted").reindex(dates)
         last = closes(frames["60F"], 15)
-        previous = closes(frames["1D"], 15).shift()
+        daily = closes(frames["1D"], 15)
+        previous = daily.shift()
         prior_hour = closes(frames["60F"], 14)
         day_change = (100 * (last / previous - 1)).astype(float)
         hour_change = (100 * (last / prior_hour - 1)).astype(float)
-        parts.append(pd.concat([day_change.stack().rename("day_pct"),
-                                hour_change.stack().rename("hour_pct")], axis=1).dropna())
+        series = [day_change.stack().rename("day_pct"), hour_change.stack().rename("hour_pct")]
+        if leadership:
+            for period in (5, 20):
+                series.append(daily.astype(float).pct_change(period, fill_method=None).stack().rename(f"r{period}"))
+        parts.append(pd.concat(series, axis=1))
     return pd.concat(parts).sort_index()
 
 
@@ -52,9 +57,9 @@ def dated(frame, first, last, day):
     return frame.loc[frame[first].le(day) & (frame[last].isna() | frame[last].ge(day))]
 
 
-def select(panel, ref, stocks, ctx, spec):
+def select(panel, ref, stocks, ctx, spec, *, leadership=False):
     dates = ctx.clock.normalize()
-    market_returns = returns_panel(panel, spec, dates)
+    market_returns = returns_panel(panel, spec, dates, leadership=leadership)
     names = pd.read_csv(ref / "names.csv.gz", dtype=str)
     names["risk"] = names.name.map(risk_name)
     sectors = pd.read_csv(ref / "sectors.csv.gz", dtype=str)
@@ -72,6 +77,7 @@ def select(panel, ref, stocks, ctx, spec):
     by_code = {m["ts_code"]: m for m in spec["members"] if strategy_member(m)}
     selected, eligibility, counts = defaultdict(list), {}, []
     policies = ctx.policies.copy()
+    stock_index = {s.code: s for s in stocks}
     for stamp in ctx.clock:
         day, key = stamp.normalize(), stamp.strftime("%Y%m%d")
         active = dated(names, "start_date", "end_date", key)
@@ -86,16 +92,25 @@ def select(panel, ref, stocks, ctx, spec):
         ambiguous = sw.groupby("ts_code").l2_code.nunique().gt(1)
         sw = sw[~sw.ts_code.isin(ambiguous[ambiguous].index)]
         data = market_returns.loc[day]
-        moves = dict(zip(data.index, data.itertuples(index=False, name=None), strict=True))
+        measured = data[["day_pct", "hour_pct"]].dropna()
+        moves = dict(zip(measured.index, measured.itertuples(index=False, name=None), strict=True))
+        industries = dict(zip(sw.ts_code, sw.l2_name))
         sector, audit = sector_context([by_code[c] for c in eligible], moves,
-                                       dict(zip(sw.ts_code, sw.l2_name)), index_moves.loc[day].to_dict())
+                                       industries, index_moves.loc[day].to_dict())
         if audit["stress"]:
             policies[day] = replace(policies[day], risk_multiplier=0.0, allow_add=False)
         best = {}
+        setups = defaultdict(list)
         for code, sig in events[stamp]:
             rated = rated_signal(sig, sector.get(code))
+            if leadership and rated:
+                setups[code].append(rated)
             if rated and (code not in best or (rated["score"], rated["leg"]) > (best[code]["score"], best[code]["leg"])):
                 best[code] = rated
+        if leadership and setups:
+            pool = data.loc[data.index.isin(eligible)]
+            stats = sector_returns(pool.r20, pool.r5, industries)
+            best = allocation(((stock_index[c], group) for c, group in setups.items()), stats, day in ctx.prior_entries)
         for code, signal in best.items():
             selected[code].append(signal)
         counts.append(dict(date=str(day.date()), universe=len(eligible), measured=audit["observed_returns"],
@@ -133,17 +148,17 @@ def calibrate(stocks, ctx, plan):
     return dict(through=cutoff, selected=selected, trials=trials)
 
 
-def run(panel, ref, output):
+def run(panel, ref, output, *, leadership=False):
     reference = read_json(ref / "inputs.json", strict=True)
     if any(digest(ref / k) != v for k,v in reference["files"].items()):
         raise ValueError("Historical classifications or board indices changed")
     spec = read_json(panel / "manifest.json", strict=True)
     stock_bank, ctx, provenance = load_native_study(panel)
     market = pd.read_pickle(panel / "context.pkl")["market"]
-    stocks, ctx, eligibility, counts = select(panel, ref, stock_bank, ctx, spec)
+    stocks, ctx, eligibility, counts = select(panel, ref, stock_bank, ctx, spec, leadership=leadership)
     del stock_bank
     ctx, plan = exit_terms(ctx, "keep_tail", PLAN)
-    bid = calibrate(stocks, ctx, plan)
+    bid = dict(selected="original", allocation=REVISION) if leadership else calibrate(stocks, ctx, plan)
     write_json(output / "calibration.json", bid)
     summaries, files = {}, []
     for group, suffix in (("combined", (".SH", ".SZ")), ("shanghai", ".SH"), ("shenzhen", ".SZ")):
@@ -172,6 +187,7 @@ def run(panel, ref, output):
             files.append(path)
     audit_reports(panel, files)
     provenance["code_sha256"] = source_hashes(project_root(), [
+        "skills/quant/resonance_allocation.py",
         "skills/trend/resonance.py", "workflows/market/release_screen.py", "tools/market/universe.py",
         "workflows/quant/studies/resonance_replay.py", "workflows/quant/studies/v4_auction_reservation.py",
         "skills/quant/adaptive_tranches.py", "skills/quant/v4_bid_curve.py",
@@ -183,7 +199,7 @@ def run(panel, ref, output):
 def publish_verified(output):
     get_config()
     summary = read_json(output / "summary.json", strict=True)
-    if summary["bid"]["selected"] != RELEASE_BID_CURVE:
+    if summary["bid"] != {"selected": "original", "allocation": REVISION}:
         raise ValueError("Verified auction rule differs from the active release")
     ledger = read_json(output / "ledger_audit.json", strict=True)
     suite = str(uuid5(NAMESPACE_URL, "afr/resonance/" + digest(output / "summary.json")))
@@ -204,10 +220,14 @@ def publish_verified(output):
             raise ValueError("Benchmark and account dates differ")
         for point in report["equity"]:
             point["benchmarks"] = {"000300.SH": 1 + curve.loc[point["date"], "hs300"] / 100}
+        h1 = curve.loc[account["start"]:account["start"][:4] + "-06-30"]
+        first_half = (dict(end=h1.index[-1], net_pct=h1.strategy.iloc[-1], benchmark_pct=h1.hs300.iloc[-1])
+                      if len(h1) else None)
         publish_run(dict(report, run_id=str(uuid5(NAMESPACE_URL, suite + group)), suite_id=suite,
                          strategy_id="dual_volume_release", strategy_version="v1.2", timeframe="60F",
-                         execution_version="reserved-1.2", start=account["start"], end=account["end"],
-                         universe_mode=group, diagnostics=dict(group_label=label, benchmark_pct=account["benchmark_pct"],
+                         execution_version=REVISION, start=account["start"], end=account["end"],
+                         universe_mode=group, diagnostics=dict(group_label=label, allocation_revision=REVISION,
+                         first_half=first_half, benchmark_pct=account["benchmark_pct"],
                          excess_pp=account["excess_pp"], exposure_matched_pct=account["exposure_matched_pct"],
                          input_source="冻结沪深名单；历史交易日按当日名称排除ST，申万行业按生效日匹配。")))
     return suite
@@ -219,10 +239,11 @@ if __name__ == "__main__":
     parser.add_argument("reference", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--publish", action="store_true", help="Publish the audited full-period accounts")
+    parser.add_argument("--leadership", action="store_true", help="Replay the v1.2 sector and gap allocation")
     args = parser.parse_args()
     with file_lock(args.output / "replay.lock") as acquired:
         if not acquired:
             raise RuntimeError("Portfolio replay is already running")
-        run(args.panel, args.reference, args.output)
+        run(args.panel, args.reference, args.output, leadership=args.leadership or args.publish)
         if args.publish:
             print(publish_verified(args.output))

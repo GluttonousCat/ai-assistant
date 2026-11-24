@@ -8,14 +8,16 @@ import pandas as pd
 
 from core.config import get_config
 from core.local_state import read_json
+from skills.quant.resonance_allocation import REVISION, allocation, sector_strength
 from skills.quant.v4_bid_curve import declare_limits
 from skills.quant.v4_native_patterns import native_orders
 from skills.trend import RESONANCE_MIN_SCORE
-from skills.trend.resonance import MODE, RELEASE_BID_CURVE, describe, score_setup
+from skills.trend.resonance import MODE, describe, score_setup
 from workflows.market.resonance import market_context
 from skills.trend.release_screen import LABELS, VERSION
 from skills.trend.volume_trend import _market_state
 from tools.market.backtest_data import input_dates, quotes
+from tools.market.queries import stock_industries
 from tools.market.trend_data import scan_universe
 from tools.market.universe import strategy_member
 from workflows.quant.inputs.v4_context import build_v4_context, load_v4_context
@@ -51,6 +53,21 @@ def selected_signals(stocks, day, context):
         if signals:
             selected.append(replace(stock, signals=signals))
     return selected
+
+
+def closing_orders(selected, members, ctx):
+    if not selected or len(ctx.clock) < 21:
+        return {}
+    codes = [m["ts_code"] for m in members]
+    closes = []
+    for stamp in ctx.clock[[-21, -6, -1]]:
+        day = stamp.date().isoformat()
+        frame = quotes(codes, day, day, "1D").set_index("ts_code")
+        if frame.empty or not frame.index.is_unique:
+            raise ValueError(f"{day} 行业强度缺少唯一的日K收盘")
+        closes.append((frame.close * frame.adj_factor).astype(float))
+    stats = sector_strength(pd.DataFrame(closes), stock_industries()["data"])
+    return allocation(((s, s.signals) for s in selected), stats, ctx.clock[-1].normalize() in ctx.prior_entries)
 
 
 def _batch(args):
@@ -166,10 +183,12 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
     if breadth.get("stress"):
         policy = replace(policy, risk_multiplier=0.0, allow_add=False)
     selected = selected_signals(stocks, day, context)
-    selected = declare_limits(selected, ctx.policies, _curve(RELEASE_BID_CURVE))
-    signals = [(stock, max(stock.signals, key=lambda sig: (sig["score"], sig["leg"])))
-               for stock in selected]
-    signals.sort(key=lambda pair: (-pair[1]["score"], pair[0].code))
+    orders = closing_orders(selected, members, ctx)
+    executable = declare_limits([replace(s, signals=[orders[s.code]]) for s in selected if s.code in orders],
+                                ctx.policies, _curve("original"))
+    orders = {s.code: s.signals[0] for s in executable}
+    signals = [(s, orders.get(s.code) or max(s.signals, key=lambda q: (q["score"], q["leg"]))) for s in selected]
+    signals.sort(key=lambda pair: (pair[0].code not in orders, -pair[1]["score"], pair[0].code))
     stamp = str(ctx.clock[-1])
     rows = {
         m["ts_code"]: {
@@ -187,7 +206,9 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
     }
     for stock in selected:
         rows[stock.code]["screen_events"] = [
-            {"origin": sig["leg"], "at": stamp, "family": sig["family"], "entry": policy.risk_multiplier > 0}
+            {"origin": sig["leg"], "at": stamp, "family": sig["family"],
+             "entry": policy.risk_multiplier > 0 and orders.get(stock.code, {}).get("leg") == sig["leg"]
+                      and orders[stock.code]["family"] == sig["family"]}
             for sig in stock.signals
         ]
     for rank, (stock, sig) in enumerate(signals):
@@ -196,9 +217,11 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
         close = float(stock.data["adjusted_close"][i] / scale)
         stop = float(sig["stop"] / scale)
         family = sig["family"]
-        allowed = policy.risk_multiplier > 0
-        state = "次日开盘待核价" if allowed else "市场暂停新仓"
+        allowed = policy.risk_multiplier > 0 and stock.code in orders
+        state = "市场暂停新仓" if policy.risk_multiplier <= 0 else "次日开盘待核价" if allowed else "形态观察"
         reason = f"{LABELS[family]} · {describe(evidence['resonance'])} · {state}"
+        if stock.code in orders:
+            reason += " · " + ("行业领先" if evidence["opportunity_lane"] == "sector" else "深跌缺口守稳")
         bid = evidence.get("declared_auction_limit")
         if bid is not None:
             reason += f"，预挂上限 {bid:.2f} 元"
@@ -211,7 +234,7 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
             pattern_label=LABELS[family],
             reason=reason,
             opportunity_rank=rank + 1,
-            score=sig["score"],
+            score=evidence.get("screen_score", sig["score"]),
             trend60=dict(
                 origin=sig["leg"], ready=allowed, fresh=True, state=LABELS[family]
             ),
@@ -233,7 +256,8 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
     )
     metadata = dict(
         **stats,
-        config=dict(selection_mode=MODE, risk_setups=True, release_label="v1.2", universe_scope="sh_sz_non_st"),
+        config=dict(selection_mode=MODE, risk_setups=True, release_label="v1.2", universe_scope="sh_sz_non_st",
+                    allocation_revision=REVISION),
         start=START,
         factor_latest=end,
         price_basis="forward_asof",

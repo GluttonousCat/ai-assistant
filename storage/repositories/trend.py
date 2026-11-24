@@ -192,13 +192,16 @@ def published_chart_events(run_id, code):
         return pg.fetch_all("""
             WITH anchor AS (
                 SELECT as_of,created_at,version FROM stock.trend_scan WHERE run_id=%s
-            ), snapshots AS (
-                SELECT scan.run_id,scan.version,scan.as_of,scan.created_at,signal.payload
+            ), runs AS (
+                SELECT DISTINCT ON (scan.as_of,scan.version) scan.run_id,scan.version,scan.as_of,scan.created_at
                 FROM anchor JOIN stock.trend_scan scan ON scan.as_of <= anchor.as_of
                     AND scan.created_at <= anchor.created_at
                     AND (scan.version=anchor.version OR (anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2')
                          AND (scan.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1') OR scan.version='60f-resonance-v1.1')))
-                JOIN stock.trend_signal signal ON signal.run_id=scan.run_id AND signal.ts_code=%s
+                ORDER BY scan.as_of,scan.version,scan.created_at DESC,scan.run_id DESC
+            ), snapshots AS (
+                SELECT runs.*,signal.payload FROM runs
+                JOIN stock.trend_signal signal ON signal.run_id=runs.run_id AND signal.ts_code=%s
             ), baseline AS (
                 SELECT s.* FROM snapshots s, anchor
                 WHERE anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2') AND s.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1')

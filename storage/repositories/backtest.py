@@ -170,7 +170,7 @@ def annotate_diagnostics(run_id, diagnostics):
         )
 
 
-def release_fills(code, cutoff, *, include_resonance=False):
+def release_fills(code, cutoff, *, include_resonance=False, allocation_revision=None):
     with PgClient(read_only=True) as pg:
         if not pg.fetch_one("SELECT to_regclass('stock.backtest_run') AS name")["name"]:
             return []
@@ -179,7 +179,8 @@ def release_fills(code, cutoff, *, include_resonance=False):
                 SELECT DISTINCT ON (payload->>'strategy_version') run_id,payload,
                        payload->>'strategy_version' AS version FROM stock.backtest_run
                 WHERE strategy_id='dual_volume_release' AND end_date<=%s::date
-                  AND (universe_mode='all' OR (%s AND universe_mode='combined'))
+                  AND (universe_mode='all' OR (%s AND universe_mode='combined'
+                       AND (%s::text IS NULL OR payload->>'execution_version'=%s)))
                 ORDER BY payload->>'strategy_version',end_date DESC,created_at DESC,run_id
             ), campaigns AS (
                 SELECT t.payload AS p,run.version FROM stock.backtest_trade t JOIN run USING(run_id)
@@ -191,7 +192,7 @@ def release_fills(code, cutoff, *, include_resonance=False):
             SELECT f->>'time' AS at, f->>'side' AS side, p->>'family' AS family,version
             FROM campaigns, jsonb_array_elements(p->'fills') f
             WHERE (f->>'time')::timestamp<=%s::timestamp ORDER BY at
-        """, (cutoff, include_resonance, code, code, cutoff))
+        """, (cutoff, include_resonance, allocation_revision, allocation_revision, code, code, cutoff))
 
 
 def load_run(run_id, offset=0, limit=100):
