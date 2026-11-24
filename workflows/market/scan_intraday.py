@@ -157,7 +157,7 @@ def run(day, clock="11:30", wait=False, render_static=False):
         )
         resonance = snapshot["metadata"]["config"].get("selection_mode") == MODE
         context, breadth = market_context(manifest["universe"], cutoff,
-            snapshot["metadata"]["config"].get("release_label") == "v1.3") if resonance else ({}, {})
+            snapshot["metadata"]["config"].get("release_label") in {"v1.3", "v1.4"}) if resonance else ({}, {})
         for row in results:
             row.pop("base_confirmation", None)
             if row["status"] != "candidate":

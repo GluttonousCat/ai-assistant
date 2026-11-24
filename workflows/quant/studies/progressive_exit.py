@@ -11,7 +11,7 @@ from skills.quant.progressive_exit import ProgressiveExit
 from skills.quant.swing_exit import SwingExit
 from workflows.quant.backtests.mtf import window_series
 from workflows.quant.studies.hourly_drawdown import run as hourly_audit
-from workflows.quant.studies.hourly_participation import account
+from workflows.quant.studies.hourly_participation import account, publish_verified
 from workflows.quant.studies.provenance import digest
 from workflows.quant.studies.resonance_swing_exit import guarded_context, prepare
 from workflows.quant.studies.v4_exit_windows import exit_terms
@@ -74,19 +74,42 @@ def matched_changes(control, trial):
     return pd.DataFrame(rows)
 
 
-def run(panel, reference, output, stocks, ctx, eligible):
+def allocation_usage(report):
+    limited = []
+    for prior, row in zip(report["equity"][:-1], report["reservations"][1:], strict=True):
+        nav, cash = prior["equity"], prior["cash"]
+        cap = prior["decision_policy"]["exposure_cap"]
+        available = min(cash, max(0, nav * cap - (nav - cash)))
+        if row["reserve"] > available + 1e-6 or row["spent"] > row["reserve"] + 1e-6:
+            raise ValueError("Reservations exceeded the prior-close budget")
+        if row["reserve"] > 0 and abs(row["reserve"] - available) <= 1e-6:
+            limited.append(row)
+    return dict(days=len(limited), reserved=sum(r["reserve"] for r in limited),
+                spent=sum(r["spent"] for r in limited),
+                mixed_days=sum(r["probes"] > 0 and any(o["kind"] == "add" and o["budget"] > 0 for o in r["orders"])
+                               for r in limited))
+
+
+def run(panel, reference, output, stocks, ctx, eligible, *, compare_allocation=False):
     official = reference / "hourly_participation"
     inputs = read_json(official / "results.json", strict=True)["inputs"]
     for key, path in (("panel", panel / "manifest.json"), ("reference", reference / "inputs.json"),
                       ("breadth", reference / "sector_gap" / "summary.json")):
         if digest(path) != inputs[key]:
             raise ValueError(f"Frozen input changed: {key}")
-    controls = reference / "daily_wave_exit"
+    controls = reference / ("progressive_exit" if compare_allocation else "daily_wave_exit")
+    if output.resolve() == controls.resolve():
+        raise ValueError("Use a separate output directory for the replay")
     receipts = read_json(controls / "ledger_audit.json", strict=True)
     terms = read_json(official / "hourly_full.json", strict=True)["swing_exit"]
-    rules = {"v1_3": SwingExit(**terms)}
-    for label in ("smaller_trims", "pivot_runner"):
-        rules[label] = ProgressiveExit(**{**terms, "name": label}, pivot_runner=label == "pivot_runner")
+    original = SwingExit(**terms)
+    smaller = ProgressiveExit(**{**terms, "name": "smaller_trims"})
+    pivot = replace(smaller, name="pivot_runner", pivot_runner=True)
+    rules = {"v1_3": (original, False), "smaller_trims": (smaller, False)}
+    if compare_allocation:
+        rules.update(shared_budget=(original, True), shared_runner=(smaller, True), shared_pivot=(pivot, True))
+    else:
+        rules["pivot_runner"] = (pivot, False)
     ctx, plan = exit_terms(ctx, "keep_tail", PLAN)
     ctx, _ = guarded_context(reference, reference / "sector_gap", ctx)
     market = pd.read_pickle(panel / "context.pkl")["market"]
@@ -100,17 +123,21 @@ def run(panel, reference, output, stocks, ctx, eligible):
         old = read_json(control, strict=True)
         local = stocks if period == "full" else window_series(stocks, str(days[0].date()), str(days[-1].date()))
         results[period] = {}
-        for label, rule in rules.items():
-            report, metrics = account(local, replace(ctx, clock=days), eligible, plan, rule, market)
+        for label, (rule, shared) in rules.items():
+            report, metrics = account(local, replace(ctx, clock=days), eligible, plan, rule, market, share_budget=shared)
             path = output / f"{label}_{period}.json"
             write_json(path, report)
             if label == "v1_3" and digest(path) != digest(control):
                 raise ValueError(f"Replayed control differs: {period}")
+            if compare_allocation and label == "smaller_trims" and digest(path) != receipts[path.name]["report_sha256"]:
+                raise ValueError(f"Replayed runner control differs: {period}")
             if metrics["signals"] != old["execution_audit"]["signals"]:
                 raise ValueError("Exit rule changed the signal universe")
+            if compare_allocation:
+                metrics["budget_exhausted"] = allocation_usage(report)
             results[period][label] = metrics
             paths.append(path)
-            if period == "full":
+            if period == "full" and not compare_allocation:
                 sale_paths(report, stocks, dates.normalize()).to_csv(
                     output / f"{label}_after_sale.csv", index=False, encoding="utf-8-sig")
                 if label != "v1_3":
@@ -128,5 +155,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("panel", "reference", "output"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument("--compare-allocation", action="store_true",
+                        help="Cross the frozen trim schedules with proportional buying budgets.")
+    parser.add_argument("--publish-approved", action="store_true", help="Publish the verified interim portfolio.")
     args = parser.parse_args()
-    run(args.panel, args.reference, args.output, *prepare(args.panel, args.reference, hourly_rotation=True))
+    if args.publish_approved:
+        print(publish_verified(args.panel, args.reference, args.output, staged_runner=True))
+    else:
+        run(args.panel, args.reference, args.output, *prepare(args.panel, args.reference, hourly_rotation=True),
+            compare_allocation=args.compare_allocation)

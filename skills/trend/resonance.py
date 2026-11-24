@@ -5,9 +5,9 @@ from statistics import median
 
 from skills.trend import RESONANCE_MIN_SCORE
 
-RELEASE = "v1.3"
+RELEASE = "v1.4"
 VERSION = "60f-resonance-" + RELEASE
-EXECUTION = "hourly-participation-1"
+EXECUTION = "proportional-runner-1"
 MODE = "resonance"
 BENCHMARKS = {
     "000001.SH": "上证指数", "399001.SZ": "深证成指", "399006.SZ": "创业板指",

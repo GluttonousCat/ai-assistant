@@ -160,6 +160,12 @@ def inputs(end, members, progress, panel):
     return stocks, issues, ctx
 
 
+def screen_config():
+    return dict(selection_mode=MODE, risk_setups=True, release_label=RELEASE, universe_scope="sh_sz_non_st",
+                allocation_revision=EXECUTION, position_weight=.15, hourly_support=True,
+                reservation_policy="proportional", strong_exit_weights=[.2, .3, .5])
+
+
 def scan(target, progress=None, panel=None, *, frozen_members=None):
     end = target.isoformat()
     universe = scan_universe(end, listed=True) if frozen_members is None else frozen_members
@@ -256,8 +262,7 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
     )
     metadata = dict(
         **stats,
-        config=dict(selection_mode=MODE, risk_setups=True, release_label=RELEASE, universe_scope="sh_sz_non_st",
-                    allocation_revision=EXECUTION, position_weight=.15, hourly_support=True),
+        config=screen_config(),
         start=START,
         factor_latest=end,
         price_basis="forward_asof",

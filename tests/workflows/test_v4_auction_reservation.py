@@ -1,6 +1,8 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
+import pytest
+
 from skills.quant.adaptive_policy import fixed_policy
 from skills.quant.adaptive_tranches import AdaptiveTape
 from tests.skills.quant.test_tranches import config, fixture
@@ -42,3 +44,18 @@ def test_reduced_opening_budget_respects_separate_holding_cap():
     assert trade["reason"] == "market_exposure_trim"
     assert trade["exit_time"][:10] == str(clock[3].date())
     assert separate["equity"][1]["holding_cap"] == normal.exposure_cap
+
+
+def test_shared_budget_scales_requested_tranches_and_respects_occupied_seats():
+    cfg = SimpleNamespace(base=SimpleNamespace(max_positions=3, position_weight=.2))
+    policy = replace(fixed_policy(), entry_weights=(.5, .3, .2), exposure_cap=.7)
+    held = {"held": SimpleNamespace(add=True, sell_to=None, budget=20, entry_weights=(.5, .3, .2),
+                                     buys=1, value=13)}
+    signals = [(code, dict(score=priority, family="test", leg=code)) for priority, code in enumerate("DCBA")]
+    signals[-2][1]["evidence"] = {"half_probe": True}
+    requests = planned(signals, held, set(), cfg, policy, 40, 100, share_budget=True)
+    assert [c for c, _, _ in requests] == ["held", "A", "B"]
+    assert [v for _, _, v in requests] == pytest.approx([6*10/21, 10*10/21, 5*10/21])
+    assert planned(signals, held, set(), cfg, policy, 100, 100, share_budget=True) == planned(
+        signals, held, set(), cfg, policy, 100, 100)
+    assert planned(signals, held, set(), cfg, policy, 20, 100, share_budget=True) == [("held", None, 0)]

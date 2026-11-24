@@ -34,44 +34,50 @@ def entry_weights(signal, policy):
     return weights
 
 
-def planned(next_orders, held, used_signals, cfg, policy, cash, nav):
+def _requests(next_orders, held, used_signals, cfg, policy, nav):
     slots = max(0, cfg.base.max_positions - len(held))
-    funds = min(cash, max(0, nav * policy.exposure_cap - (nav - cash)))
-    reservations = []
     for code, p in held.items():
         if p.add and p.sell_to is None and policy.allow_add:
-            budget = min(
-                funds,
+            yield code, None, min(
                 p.budget * p.entry_weights[p.buys],
                 max(
                     0, nav * cfg.base.position_weight * policy.risk_multiplier - p.value
                 ),
             )
-            reservations.append((code, None, budget))
-            funds -= budget
     seen = set(held)
     for code, sig in sorted(next_orders, key=lambda pair: (-pair[1]["score"], pair[0])):
-        if not slots or funds <= 0 or policy.risk_multiplier <= 0:
+        if not slots or policy.risk_multiplier <= 0:
             break
         if held and sig.get("evidence", {}).get("flat_probe_only"):
             continue
         if code in seen or (code, sig["family"], sig["leg"]) in used_signals:
             continue
-        budget = min(
-            funds,
-            nav
-            * cfg.base.position_weight
-            * policy.risk_multiplier
-            * entry_weights(sig, policy)[0],
-        )
-        reservations.append((code, sig, budget))
+        yield code, sig, nav * cfg.base.position_weight * policy.risk_multiplier * entry_weights(sig, policy)[0]
         seen.add(code)
         slots -= 1
-        funds -= budget
+
+
+def planned(next_orders, held, used_signals, cfg, policy, cash, nav, *, share_budget=False):
+    funds = min(cash, max(0, nav * policy.exposure_cap - (nav - cash)))
+    requests = _requests(next_orders, held, used_signals, cfg, policy, nav)
+    if share_budget and funds > 0:
+        wanted = list(requests)
+        total = sum(budget for _, _, budget in wanted)
+        if total > funds:
+            ratio = funds / total
+            return [(code, sig, budget * ratio) for code, sig, budget in wanted]
+        return wanted
+    reservations = []
+    for code, sig, budget in requests:
+        if sig is not None and funds <= 0:
+            break
+        reserved = min(funds, budget)
+        reservations.append((code, sig, reserved))
+        funds -= reserved
     return reservations
 
 
-def replay(account, chosen, cfg=PLAN, *, review_swing=None, holding_caps=None):
+def replay(account, chosen, cfg=PLAN, *, review_swing=None, holding_caps=None, share_budget=False):
     clock, plans, tape = account.ctx.clock, account.ctx.policies, account.tape
     stocks = {s.code: s for s in chosen}
     at = {day: i for i, day in enumerate(clock)}
@@ -98,7 +104,7 @@ def replay(account, chosen, cfg=PLAN, *, review_swing=None, holding_caps=None):
         prior_cash = cash
         prior_nav = cash + sum(p.value for p in positions.values())
         reserved = planned(
-            proposals[step], positions, consumed, cfg, previous, cash, prior_nav
+            proposals[step], positions, consumed, cfg, previous, cash, prior_nav, share_budget=share_budget
         )
         prior_seats = len(positions)
         ledger = []
@@ -226,6 +232,8 @@ def replay(account, chosen, cfg=PLAN, *, review_swing=None, holding_caps=None):
         reservations=reservations_log,
         execution_audit=dict(audit),
     )
+    if share_budget:
+        report["reservation_policy"] = "proportional"
     if review_swing is not None:
         report["swing_exit"] = asdict(review_swing)
     _audit(report)

@@ -213,16 +213,17 @@ def published_chart_events(run_id, code):
                 SELECT DISTINCT ON (scan.as_of,scan.version) scan.run_id,scan.version,scan.as_of,scan.created_at
                 FROM anchor JOIN stock.trend_scan scan ON scan.as_of <= anchor.as_of
                     AND scan.created_at <= anchor.created_at
-                    AND (scan.version=anchor.version OR (anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3')
+                    AND (scan.version=anchor.version OR (anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3','60f-resonance-v1.4')
                          AND scan.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1','60f-resonance-v1.1'))
-                         OR (anchor.version='60f-resonance-v1.3' AND scan.version='60f-resonance-v1.2'))
+                         OR (anchor.version IN ('60f-resonance-v1.3','60f-resonance-v1.4') AND scan.version='60f-resonance-v1.2')
+                         OR (anchor.version='60f-resonance-v1.4' AND scan.version='60f-resonance-v1.3'))
                 ORDER BY scan.as_of,scan.version,scan.created_at DESC,scan.run_id DESC
             ), snapshots AS (
                 SELECT runs.*,signal.payload FROM runs
                 JOIN stock.trend_signal signal ON signal.run_id=runs.run_id AND signal.ts_code=%s
             ), baseline AS (
                 SELECT s.* FROM snapshots s, anchor
-                WHERE anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3') AND s.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1')
+                WHERE anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3','60f-resonance-v1.4') AND s.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1')
                 ORDER BY as_of DESC,created_at DESC,run_id DESC LIMIT 1
             ), events AS (
                 SELECT version,payload#>>'{trend60,origin}' AS origin,payload->>'bar_end' AS at,
@@ -231,7 +232,7 @@ def published_chart_events(run_id, code):
                 UNION ALL
                 SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,false
                 FROM snapshots CROSS JOIN LATERAL jsonb_array_elements(payload->'screen_events') e
-                WHERE version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3')
+                WHERE version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3','60f-resonance-v1.4')
                 UNION ALL
                 SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,true
                 FROM baseline CROSS JOIN LATERAL jsonb_array_elements(payload->'screen_events') e

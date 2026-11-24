@@ -66,8 +66,8 @@ def path_stats(frame):
                 nonoverlapping_mean_pct=sum(independent) / len(independent))
 
 
-def account(stocks, ctx, eligible, plan, rule, market):
-    report = evaluate(stocks, ctx, plan, rule)
+def account(stocks, ctx, eligible, plan, rule, market, *, share_budget=False):
+    report = evaluate(stocks, ctx, plan, rule, share_budget=share_budget)
     check_buys(report, eligible)
     last = comparison(report, market).iloc[-1]
     return report, dict(net=last.strategy, benchmark=last.hs300, excess=last.strategy-last.hs300,
@@ -206,14 +206,26 @@ def run(panel, reference, output, baseline, candidate):
                passed=bool(net["net"] >= 8 and net["excess"] >= 5)))
 
 
-def publish_verified(panel, reference, output):
+def publish_verified(panel, reference, output, *, staged_runner=False):
     get_config()
-    path = output / "hourly_full.json"
+    path = output / ("shared_runner_full.json" if staged_runner else "hourly_full.json")
     ledger = read_json(output / "ledger_audit.json", strict=True)[path.name]
     results = read_json(output / "results.json", strict=True)
     manifest = read_json(panel / "manifest.json", strict=True)
-    if (results.get("strategy_version") != RELEASE or results.get("execution_version") != EXECUTION
-            or digest(reference / "sector_gap" / "summary.json") != results["inputs"]["breadth"]
+    diagnostics = {}
+    if staged_runner:
+        if ((RELEASE, EXECUTION) != ("v1.4", "proportional-runner-1")
+                or ledger["report_sha256"] != "3c6fe41fa077ce9ffede54dadaa09f3ef10d5cb6b6d4f150eabdbde7f8f67e4a"):
+            raise ValueError("This portfolio is not the approved interim release")
+        from workflows.quant.studies.hourly_drawdown import run as audit_hourly
+        audit_hourly(panel, output)
+        hourly = read_json(output / "hourly_drawdown.json", strict=True)[path.name]["drawdown_pct"]
+        if hourly > 3.5:
+            raise ValueError("Hourly drawdown exceeds the interim risk limit")
+        diagnostics.update(interim_release=True, hourly_drawdown_pct=hourly)
+    elif results.get("strategy_version") != RELEASE or results.get("execution_version") != EXECUTION:
+        raise ValueError("Portfolio version differs from the active release")
+    if (digest(reference / "sector_gap" / "summary.json") != results["inputs"]["breadth"]
             or digest(path) != ledger["report_sha256"] or digest(panel / "manifest.json") != results["inputs"]["panel"]
             or digest(panel / "context.pkl") != manifest["context"]["sha256"]):
         raise ValueError("Portfolio or benchmark changed after reconciliation")
@@ -234,7 +246,7 @@ def publish_verified(panel, reference, output):
     publish_run(dict(report, run_id=run_id, suite_id=suite, timeframe="60F", strategy_id="dual_volume_release",
                      strategy_version=RELEASE, execution_version=EXECUTION, universe_mode="combined",
                      start=report["equity"][0]["date"], end=report["equity"][-1]["date"], guard_seed=recent,
-                     diagnostics=dict(group_label="沪深合并", allocation_revision=EXECUTION, benchmark_pct=last.hs300,
+                     diagnostics=dict(**diagnostics, group_label="沪深合并", allocation_revision=EXECUTION, benchmark_pct=last.hs300,
                      excess_pp=last.strategy-last.hs300, proposals=report["execution_audit"]["signals"],
                      reservations=sum(d["probes"] for d in report["reservations"]),
                      input_source="按当日有效行业及名称筛选。2026 年固定名单样本内回放。")))

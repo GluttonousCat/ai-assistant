@@ -110,12 +110,13 @@ def prepare(panel, ref, *, hourly_rotation=False, flat_probe=False, entry_min_sc
     return attach_bars(panel, stocks), ctx, eligible
 
 
-def evaluate(series, ctx, plan, rule, *, holding_caps=None):
+def evaluate(series, ctx, plan, rule, *, holding_caps=None, share_budget=False):
     account = SimpleNamespace(ctx=ctx, tape=AdaptiveTape(series, ctx.clock))
     if rule:
         plan = replace(plan, add_at_r=(.25, .75) if rule.early_add else plan.add_at_r,
                        base=replace(plan.base, position_weight=rule.name_cap))
-    return run_report(account, series, _curve("original"), plan=plan, review_swing=rule, holding_caps=holding_caps)
+    return run_report(account, series, _curve("original"), plan=plan, review_swing=rule,
+                      holding_caps=holding_caps, share_budget=share_budget)
 
 
 def check_buys(report, eligible):
