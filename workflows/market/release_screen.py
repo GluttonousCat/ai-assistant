@@ -29,11 +29,11 @@ from workflows.quant.studies.v4_exit_windows import exit_terms
 from workflows.quant.studies.volume_trend_30f import PLAN
 
 
-def rated_signal(signal, context):
+def rated_signal(signal, context, *, minimum=RESONANCE_MIN_SCORE):
     evidence = signal["evidence"]
     if not signal["preferred"] or not any(evidence.get(key) for key in ("native_30f", "staircase", "spring")):
         return None
-    score = score_setup(evidence, context)
+    score = score_setup(evidence, context, minimum=minimum)
     if score is None:
         return None
     bid = "uncapped" if evidence.get("native_pattern") == "gap_recovery" else "market_bid"

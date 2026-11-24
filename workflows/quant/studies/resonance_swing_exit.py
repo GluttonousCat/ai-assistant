@@ -12,6 +12,7 @@ from core.local_state import file_lock, read_json, write_json
 from skills.quant.adaptive_tranches import AdaptiveTape
 from skills.quant.swing_exit import BAR_END_MINUTES, SwingExit
 from skills.quant.swing_followthrough import rank_matured
+from skills.trend import RESONANCE_MIN_SCORE
 from skills.trend.resonance import weak_market_sessions
 from workflows.quant.backtests.mtf import window_series
 from workflows.quant.inputs.swing_bars import attach_bars
@@ -97,13 +98,14 @@ def excursions(report, series, clock):
     return rows
 
 
-def prepare(panel, ref, *, hourly_rotation=False, flat_probe=False):
+def prepare(panel, ref, *, hourly_rotation=False, flat_probe=False, entry_min_score=RESONANCE_MIN_SCORE):
     receipt = read_json(ref / "inputs.json", strict=True)
     if any(digest(ref / k) != v for k, v in receipt["files"].items()):
         raise ValueError("Historical classifications differ from the frozen research inputs")
     stocks, ctx, _ = load_native_study(panel)
     stocks, ctx, eligible, _ = select(panel, ref, stocks, ctx, read_json(panel / "manifest.json", strict=True),
-                                      leadership=True, hourly_rotation=hourly_rotation, flat_probe=flat_probe)
+                                      leadership=True, hourly_rotation=hourly_rotation, flat_probe=flat_probe,
+                                      entry_min_score=entry_min_score)
     return attach_bars(panel, stocks), ctx, eligible
 
 

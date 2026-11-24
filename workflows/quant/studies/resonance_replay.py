@@ -13,6 +13,7 @@ from core.local_state import file_lock, read_json, write_json
 from core.paths import project_root
 from skills.quant.adaptive_tranches import AdaptiveTape
 from skills.quant.resonance_allocation import REVISION, allocation, sector_returns
+from skills.trend import RESONANCE_MIN_SCORE
 from skills.trend.resonance import sector_context
 from tools.market.backtest_data import publish_run
 from tools.market.universe import risk_name, strategy_member
@@ -58,7 +59,7 @@ def dated(frame, first, last, day):
 
 
 def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocation=None, hourly_rotation=False,
-           flat_probe=False):
+           flat_probe=False, entry_min_score=RESONANCE_MIN_SCORE):
     dates = ctx.clock.normalize()
     market_returns = returns_panel(panel, spec, dates, leadership=leadership)
     names = pd.read_csv(ref / "names.csv.gz", dtype=str)
@@ -103,7 +104,7 @@ def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocatio
         best = {}
         setups = defaultdict(list)
         for code, sig in events[stamp]:
-            rated = rated_signal(sig, sector.get(code))
+            rated = rated_signal(sig, sector.get(code), minimum=entry_min_score)
             if leadership and rated:
                 setups[code].append(rated)
             if rated and (code not in best or (rated["score"], rated["leg"]) > (best[code]["score"], best[code]["leg"])):

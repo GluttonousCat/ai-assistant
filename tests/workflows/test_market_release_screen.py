@@ -12,6 +12,17 @@ from workflows.quant.inputs.v4_context import V4Context
 from skills.quant.resonance_allocation import allocation, sector_strength
 
 
+def test_entry_floor_uses_rounded_screen_score_before_ranking_and_keeps_watch_floor():
+    context = dict(breadth=.8, board_advance=1., index_change_pct=.5)
+    proof = dict(closing_risk_pct=4., close_location=.45, effort_60f=.5, staircase=True)
+    signal = dict(preferred=True, evidence=proof)
+    assert release_screen.rated_signal(signal, context, minimum=72) is None
+    signal = dict(signal, evidence=dict(proof, close_location=.451))
+    assert release_screen.rated_signal(signal, context, minimum=72)["score"] == 72.01
+    assert release_screen.rated_signal(signal, context) is None
+    assert release_screen.rated_signal(dict(signal, preferred=False), context, minimum=72) is None
+
+
 def test_closing_allocation_interleaves_lanes_without_changing_watch_scores():
     from types import SimpleNamespace
 

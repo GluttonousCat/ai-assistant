@@ -119,7 +119,7 @@ def sector_context(members, returns, industries, index_returns, *, hourly_rotati
     return context, audit
 
 
-def score_setup(evidence, context):
+def score_setup(evidence, context, *, minimum=RESONANCE_MIN_SCORE):
     if not context:
         return None
     risk, location, effort = (evidence.get(k) for k in ("closing_risk_pct", "close_location", "effort_60f"))
@@ -130,7 +130,7 @@ def score_setup(evidence, context):
     score = round(60 + 10 * (1 - risk / 4) + 10 * location
                   + 10 * min(1, max(0, effort - .5)) + 5 * context["breadth"]
                   + 3 * context["board_advance"] + 2 * min(1, max(0, context["index_change_pct"] / 2)), 2)
-    return score if score > RESONANCE_MIN_SCORE else None
+    return score if score > minimum else None
 
 
 def describe(ctx):
