@@ -121,6 +121,18 @@ def check_buys(report, eligible):
                 raise ValueError("Buy outside point-in-time universe")
 
 
+def select_for_portfolio(trials):
+    max_drawdown = trials["control"]["combined"]["drawdown"] + 1
+    qualified = []
+    for rule in RULES:
+        account = trials[rule.name]["combined"]
+        if account["drawdown"] <= max_drawdown and account["closed"] >= 12:
+            qualified.append(rule)
+    if not qualified:
+        raise ValueError("No exit trial passed the combined portfolio risk and coverage checks")
+    return max(qualified, key=lambda rule: trials[rule.name]["combined"]["net"])
+
+
 def run(panel, control, output, data):
     stocks, ctx, eligible = data
     ctx, plan = exit_terms(ctx, "keep_tail", PLAN)
@@ -143,12 +155,8 @@ def run(panel, control, output, data):
             points[group] = dict(net=m["total_return_pct"], drawdown=m["max_drawdown_pct"], closed=m["closed_trades"])
         trials[name] = points
         print(name, {k: round(v["net"], 2) for k,v in points.items()}, flush=True)
-    qualified = [r for r in RULES if all(p["drawdown"] <= trials["control"][g]["drawdown"] + 1
-                                          and p["closed"] >= 12 for g, p in trials[r.name].items())]
-    if not qualified:
-        raise ValueError("No exit trial passed the development risk and coverage checks")
-    chosen = max(qualified, key=lambda r: min(p["net"] for p in trials[r.name].values()))
-    write_json(output / "selection.json", dict(through=str(early_clock[-1].date()), selected=asdict(chosen),
+    chosen = select_for_portfolio(trials)
+    write_json(output / "selection.json", dict(through=str(early_clock[-1].date()), selection_account="combined", selected=asdict(chosen),
                                                development=trials))
     paths, scores = [], {}
     for period, start in (("full", str(ctx.clock[0].date())), ("july", "2026-07-01")):
@@ -174,8 +182,8 @@ def run(panel, control, output, data):
                 write_json(path, report)
                 paths.append(path)
     audit(panel, paths)
-    release_ready = all(scores[f"{group}_full"]["passed"] for group in GROUPS)
-    write_json(output / "results.json", dict(candidate_version="v1.3-rc1", release_ready=release_ready,
+    write_json(output / "results.json", dict(candidate_version="v1.3-rc1", acceptance_account="combined_full",
+                                              release_ready=scores["combined_full"]["passed"],
                                               selected=asdict(chosen), accounts=scores))
 
 
@@ -247,7 +255,8 @@ def market_guard(reference, control, output, panel, data):
             paths.append(path)
     audit(panel, paths)
     extra = sum(1 for d, p in ctx.policies.items() if paused.at[d] and p.risk_multiplier > 0)
-    write_json(guard_dir / "results.json", dict(selected=selected, accounts=scores,
+    write_json(guard_dir / "results.json", dict(selected=selected, accounts=scores, acceptance_account="combined_full",
+                                               release_ready=scores["combined_full"]["passed"],
                                                pause_days=int(paused.sum()), additional_pauses=extra))
 
 

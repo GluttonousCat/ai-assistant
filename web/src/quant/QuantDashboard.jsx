@@ -88,7 +88,9 @@ export default function QuantDashboard() {
         {detail.workspace_spec && <section className="quant-panel quant-rule-preview"><h2>本次运行的策略规则</h2><ol>{summarizeDraft(detail.workspace_spec).map((line) => <li key={line}>{line}</li>)}</ol><details><summary>查看冻结配置</summary><pre>{JSON.stringify(detail.workspace_spec, null, 2)}</pre></details></section>}
         {!detail.workspace_spec && isSwing(detail) && <div className={`quant-notice${detail.diagnostics.training_qualified === false ? ' error' : ''}`}>主板60F参数研究 · {detail.diagnostics.training_qualified === false ? '开发段未通过收益或风险门槛，保留失败研究供检查。' : '参数与执行规则按报告冻结；历史收益不代表未来收益。'} 5%是目标，计划止损不是实际损失保证。</div>}{detail.diagnostics.superseded && <div className="quant-notice error">此批结果已被替代：{detail.diagnostics.superseded_reason}。保留原始结果供核查，不应用于评价当前策略。</div>}
         {detail.diagnostics.excess_pp != null && <div className="quant-notice">同期沪深300 {percent(detail.diagnostics.benchmark_pct)}　·　策略超额 {number(detail.diagnostics.excess_pp)} 个百分点
-          {detail.current_target && <div>v1.2 目标为扣费收益至少 {detail.current_target.minimum_net_pct}%，同时跑赢沪深300至少 {detail.current_target.minimum_excess_pp} 个百分点。本账户{detail.current_target.met ? '已达标' : '未达标'}。</div>}
+          {detail.current_target && <div>{detail.universe_mode === 'combined'
+            ? `沪深合并账户目标为区间扣费收益至少 ${detail.current_target.minimum_net_pct}%，同时跑赢沪深300至少 ${detail.current_target.minimum_excess_pp} 个百分点。本期${detail.current_target.met ? '已达标' : '未达标'}。`
+            : '此报告用于分组对照，策略目标以沪深合并账户的区间净收益和超额收益验收。'}</div>}
           {detail.diagnostics.first_half && <div>上半年截至 {detail.diagnostics.first_half.end}，组合 {percent(detail.diagnostics.first_half.net_pct)}，同期沪深300 {percent(detail.diagnostics.first_half.benchmark_pct)}。</div>}
           {detail.diagnostics.exposure_matched_pct != null && <div>按策略前一日仓位持有沪深300，其余留现金，同期收益 {percent(detail.diagnostics.exposure_matched_pct)}（未扣指数交易费）。</div>}
         </div>}
