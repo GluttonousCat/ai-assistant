@@ -16,7 +16,9 @@ def scan_daily_inputs(codes, start, end):
     return repository.daily_inputs(codes, start, end)
 
 
-def scan_universe(as_of, listed=False):
+def scan_universe(as_of, listed=False, *, exact_listed=False):
+    if exact_listed:
+        return repository.universe(as_of, listed=True, exact_listed=True)
     return repository.universe(as_of, listed=listed) if listed else repository.universe(as_of)
 
 

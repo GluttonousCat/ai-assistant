@@ -181,10 +181,16 @@ def test_all_four_slots_keep_the_morning_source_even_after_eod_refresh(tmp_path,
 
 def test_after_eod_start_selects_prior_daily_snapshot(tmp_path, monkeypatch):
     from jobs import cache_intraday_prefix as collector
+    from unittest.mock import Mock
+    monkeypatch.setattr(collector, "datetime", Mock(now=lambda tz: at(9, day=18)))
     seen = []
     monkeypatch.setattr(collector, "tracking_days", lambda end: seen.append(end) or [{"run_id": "prior"}])
     monkeypatch.setattr(collector, "load_dashboard", lambda *args: {"as_of": "2026-11-16 15:00:00", "metadata": {}})
-    monkeypatch.setattr(collector, "scan_universe", lambda *a, **kw: [{"ts_code": "600000.SH", "name": "正常"}, {"name": "*ST某某"}])
+    def archived(day, *, listed, exact_listed):
+        assert listed and exact_listed and day == "2026-11-17"
+        return [{"ts_code": "600000.SH", "name": "正常"}, {"ts_code": "600001.SH", "name": "*ST某某"}]
+    monkeypatch.setattr(collector, "scan_universe", archived)
+    monkeypatch.setattr(collector, "fetch_listed_universe", lambda: pytest.fail("historical scans require dated names"))
     manifest = session_manifest(tmp_path, "2026-11-17")
     assert manifest["snapshot_run_id"] == "prior" and len(manifest["universe"]) == 1
     assert seen == ["2026-11-16 23:59:59"]

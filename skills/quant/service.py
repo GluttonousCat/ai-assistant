@@ -4,7 +4,7 @@ from tools.market.backtest_data import list_runs, load_run
 
 
 def strategies():
-    return [{"id": "dual_volume_release", "name": "60F 双形态", "version": "v1.0", "timeframes": ["60F"]}]
+    return [{"id": "dual_volume_release", "name": "60F 双形态", "version": "v1.2", "timeframes": ["60F"]}]
 
 
 def results(limit=50):

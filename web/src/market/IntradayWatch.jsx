@@ -91,7 +91,7 @@ export default function IntradayWatch({ industries }) {
       <IntradayConfirmations key={`${report.run_id}:${report.created_at}`} rows={report.base_confirmations} runId={report.run_id} industries={industries} />
       <h3 className="intraday-section-title">盘中观察信号 <ScreenVersionBadge version={report.strategy_version} /></h3>
       <div className="tracking-stats intraday-stats">
-        <div><span>采集范围</span><strong>{report.universe}<small>只</small></strong><p>当前已保存的非ST股票池</p></div>
+        <div><span>采集范围</span><strong>{report.universe}<small>只</small></strong><p>{report.config?.universe_scope === 'sh_sz_non_st' ? '沪深 A 股 · 排除 ST 与退市' : '当前已保存的非ST股票池'}</p></div>
         <div><span>已完成前缀可得</span><strong>{report.collected}<small>只</small></strong><p>{report.collection_failed}只获取不完整，未据此推荐</p></div>
         <div><span>盘中观察候选 · ＞{report.minimum_score}分</span><strong>{candidates.length}<small>只</small></strong><p>复用现行60F结构 · 保留风险门槛</p></div>
         <div><span>今日新达标</span><strong>{candidates.filter((r) => r.new_today).length}<small>只</small></strong><p>包括新结构和本日转入的既有结构</p></div>

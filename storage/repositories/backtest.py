@@ -170,26 +170,28 @@ def annotate_diagnostics(run_id, diagnostics):
         )
 
 
-def release_fills(code, cutoff):
+def release_fills(code, cutoff, *, include_resonance=False):
     with PgClient(read_only=True) as pg:
         if not pg.fetch_one("SELECT to_regclass('stock.backtest_run') AS name")["name"]:
             return []
         return pg.fetch_all("""
             WITH run AS (
-                SELECT run_id, payload FROM stock.backtest_run
-                WHERE strategy_id='dual_volume_release' AND universe_mode='all'
-                  AND end_date<=%s::date ORDER BY end_date DESC, created_at DESC LIMIT 1
+                SELECT DISTINCT ON (payload->>'strategy_version') run_id,payload,
+                       payload->>'strategy_version' AS version FROM stock.backtest_run
+                WHERE strategy_id='dual_volume_release' AND end_date<=%s::date
+                  AND (universe_mode='all' OR (%s AND universe_mode='combined'))
+                ORDER BY payload->>'strategy_version',end_date DESC,created_at DESC,run_id
             ), campaigns AS (
-                SELECT t.payload AS p FROM stock.backtest_trade t JOIN run USING(run_id)
+                SELECT t.payload AS p,run.version FROM stock.backtest_trade t JOIN run USING(run_id)
                 WHERE t.payload->>'ts_code'=%s
                 UNION ALL
-                SELECT p FROM run, jsonb_array_elements(run.payload->'open_positions') p
+                SELECT p,run.version FROM run, jsonb_array_elements(run.payload->'open_positions') p
                 WHERE p->>'ts_code'=%s
             )
-            SELECT f->>'time' AS at, f->>'side' AS side, p->>'family' AS family
+            SELECT f->>'time' AS at, f->>'side' AS side, p->>'family' AS family,version
             FROM campaigns, jsonb_array_elements(p->'fills') f
             WHERE (f->>'time')::timestamp<=%s::timestamp ORDER BY at
-        """, (cutoff, code, code, cutoff))
+        """, (cutoff, include_resonance, code, code, cutoff))
 
 
 def load_run(run_id, offset=0, limit=100):

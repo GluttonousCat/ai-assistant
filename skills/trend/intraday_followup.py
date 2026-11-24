@@ -86,6 +86,9 @@ def build_followup(report):
     calendar = tracking_calendar(min(row["first_seen"] for row in episodes), cutoff[:10])
     active = {}
     for episode in sorted(episodes, key=lambda row: (row["last_seen"], row["first_seen"])):
+        if ((report.get("config") or {}).get("universe_scope") == "sh_sz_non_st"
+                and episode["ts_code"] not in report["scan_status"]):
+            continue
         if sum(episode["first_seen"] < day <= daily_cutoff[:10] for day in calendar) < ARCHIVE_SESSIONS:
             active[episode["ts_code"]] = episode
     if not active:

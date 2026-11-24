@@ -18,7 +18,7 @@ from storage.repositories.trend import save_adjustments
 from tools.market.adjustments import fetch_adjustments
 from tools.market.sina_transport import fetch_sina_history
 from tools.market.trend_data import scan_universe, load_dashboard, tracking_days
-from tools.market.universe import risk_name
+from tools.market.universe import fetch_listed_universe, strategy_member
 
 logger = get_logger(__name__)
 SLOTS = ("10:30", "11:30", "14:00", "15:00")
@@ -44,8 +44,16 @@ def session_manifest(root, day):
             history = tracking_days(prior_end)
             if not history:
                 raise ValueError("没有此前完整交易日的策略快照")
-            manifest = {"day": day, "snapshot_run_id": history[0]["run_id"],
-                        "universe": [m for m in scan_universe(day, listed=True) if not risk_name(m.get("name"))]}
+            if day == datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat():
+                listed = fetch_listed_universe().set_index("ts_code").name.to_dict()
+                members = [{**m, "name": listed[m["ts_code"]]} for m in scan_universe(day, listed=True)
+                           if m.get("ts_code") in listed]
+            else:
+                members = scan_universe(day, listed=True, exact_listed=True)
+            universe = [m for m in members if strategy_member(m)]
+            if not universe:
+                raise ValueError("沪深非ST名单与盘后行情池无交集")
+            manifest = {"day": day, "snapshot_run_id": history[0]["run_id"], "universe": universe}
         snapshot = load_dashboard(manifest["snapshot_run_id"], False)
         daily_end = snapshot["metadata"].get("timeframes", {}).get("1D", {}).get("as_of", snapshot["as_of"])
         if pd.Timestamp(daily_end) >= pd.Timestamp(day):

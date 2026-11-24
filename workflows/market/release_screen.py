@@ -11,13 +11,13 @@ from core.local_state import read_json
 from skills.quant.v4_bid_curve import declare_limits
 from skills.quant.v4_native_patterns import native_orders
 from skills.trend import RESONANCE_MIN_SCORE
-from skills.trend.resonance import MODE, describe, score_setup
+from skills.trend.resonance import MODE, RELEASE_BID_CURVE, describe, score_setup
 from workflows.market.resonance import market_context
 from skills.trend.release_screen import LABELS, VERSION
 from skills.trend.volume_trend import _market_state
 from tools.market.backtest_data import input_dates, quotes
 from tools.market.trend_data import scan_universe
-from tools.market.universe import risk_name
+from tools.market.universe import strategy_member
 from workflows.quant.inputs.v4_context import build_v4_context, load_v4_context
 from workflows.quant.inputs.v4_features import load_features, prepare_stock
 from workflows.quant.inputs.v4_native_events import include_native
@@ -27,25 +27,27 @@ from workflows.quant.studies.v4_exit_windows import exit_terms
 from workflows.quant.studies.volume_trend_30f import PLAN
 
 
+def rated_signal(signal, context):
+    evidence = signal["evidence"]
+    if not signal["preferred"] or not any(evidence.get(key) for key in ("native_30f", "staircase", "spring")):
+        return None
+    score = score_setup(evidence, context)
+    if score is None:
+        return None
+    bid = "uncapped" if evidence.get("native_pattern") == "gap_recovery" else "market_bid"
+    return {**signal, "score": score, "evidence": {
+        **evidence, "resonance": context, "opening_bid_mode": bid,
+    }}
+
+
 def selected_signals(stocks, day, context):
     selected = []
     for stock in stocks:
         if stock.code not in context:
             continue
-        signals = []
-        for signal in stock.signals:
-            if not signal["preferred"] or stock.times[signal["i"]].normalize() != day:
-                continue
-            evidence = signal["evidence"]
-            if not any(evidence.get(key) for key in ("native_30f", "staircase", "spring")):
-                continue
-            score = score_setup(evidence, context[stock.code])
-            if score is None:
-                continue
-            bid = "uncapped" if evidence.get("native_pattern") == "gap_recovery" else "market_bid"
-            signals.append({**signal, "score": score, "evidence": {
-                **evidence, "resonance": context[stock.code], "opening_bid_mode": bid,
-            }})
+        signals = [rated for signal in stock.signals
+                   if stock.times[signal["i"]].normalize() == day
+                   and (rated := rated_signal(signal, context[stock.code])) is not None]
         if signals:
             selected.append(replace(stock, signals=signals))
     return selected
@@ -110,9 +112,13 @@ def inputs(end, members, progress, panel):
         def identity(rows):
             return {r["ts_code"]: (r["name"], r["industry"], r["board"]) for r in rows}
 
-        if manifest["end"] != end or identity(manifest["members"]) != identity(members):
+        panel_members = [m for m in manifest["members"] if strategy_member(m)]
+        if manifest["end"] != end or identity(panel_members) != identity(members):
             raise ValueError("Frozen replay panel differs from today's stock universe")
+        codes = {m["ts_code"] for m in members}
         stocks, issues = load_features(panel)
+        stocks = [s for s in stocks if s.code in codes]
+        issues = {code: reason for code, reason in issues.items() if code in codes}
         stocks, _ = include_native(stocks, panel)
         return stocks, issues, load_v4_context(panel)
     dates, _, daily = input_dates(WARMUP, end)
@@ -141,7 +147,7 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
     end = target.isoformat()
     universe = scan_universe(end, listed=True) if frozen_members is None else frozen_members
     members = sorted(
-        (m for m in universe if not risk_name(m["name"])),
+        (m for m in universe if strategy_member(m)),
         key=lambda m: m["ts_code"],
     )
     if not members or not all(m.get("observed_at") for m in members):
@@ -160,7 +166,7 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
     if breadth.get("stress"):
         policy = replace(policy, risk_multiplier=0.0, allow_add=False)
     selected = selected_signals(stocks, day, context)
-    selected = declare_limits(selected, ctx.policies, _curve("moderate_discount"))
+    selected = declare_limits(selected, ctx.policies, _curve(RELEASE_BID_CURVE))
     signals = [(stock, max(stock.signals, key=lambda sig: (sig["score"], sig["leg"])))
                for stock in selected]
     signals.sort(key=lambda pair: (-pair[1]["score"], pair[0].code))
@@ -227,7 +233,7 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
     )
     metadata = dict(
         **stats,
-        config=dict(selection_mode=MODE, risk_setups=True),
+        config=dict(selection_mode=MODE, risk_setups=True, release_label="v1.2", universe_scope="sh_sz_non_st"),
         start=START,
         factor_latest=end,
         price_basis="forward_asof",

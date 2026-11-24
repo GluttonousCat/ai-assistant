@@ -5,8 +5,9 @@ from statistics import median
 
 from skills.trend import RESONANCE_MIN_SCORE
 
-VERSION = "60f-resonance-v1.1"
+VERSION = "60f-resonance-v1.2"
 MODE = "resonance"
+RELEASE_BID_CURVE = "deep_discount"
 BENCHMARKS = {
     "000001.SH": "上证指数", "399001.SZ": "深证成指", "399006.SZ": "创业板指",
     "000688.SH": "科创50", "899050.BJ": "北证50",
@@ -48,15 +49,37 @@ def sector_context(members, returns, industries, index_returns):
     hourly = breadth([v[1] for v in valid.values()])
     if not members or len(valid) < .90 * len(members):
         raise ValueError("当日、前收与前一根60F共同覆盖不足90%")
-    stress = ((daily["advance"] <= .30 and daily["median_pct"] <= -1)
-              or (hourly["advance"] <= .25 and hourly["median_pct"] <= -.6))
+    sector_rows = []
+    for codes in groups.values():
+        rows = [valid[c] for c in codes if c in valid]
+        if len(rows) >= max(4, .8 * len(codes)):
+            sector_rows.append((median(row[0] for row in rows), median(row[1] for row in rows)))
+    participation = None
+    if len(sector_rows) >= 5 and len(sector_rows) >= .8 * len(groups):
+        participation = dict(count=len(sector_rows), day=breadth([v[0] for v in sector_rows])["advance"],
+                             hour=breadth([v[1] for v in sector_rows])["advance"])
+    reason = None
+    if daily["advance"] <= .30 and daily["median_pct"] <= -1:
+        reason = "日内个股普跌"
+    elif hourly["advance"] <= .25 and hourly["median_pct"] <= -.6:
+        reason = "最近60F个股普跌"
+    elif (participation and max(daily["advance"], hourly["advance"]) <= .40
+          and max(daily["median_pct"], hourly["median_pct"]) < 0
+          and max(participation["day"], participation["hour"]) <= 1 / 3):
+        reason = "日内与最近60F个股、行业同步走弱"
+    stress = reason is not None
     board_stats = {}
     for key, codes in boards.items():
         rows = [valid[c] for c in codes if c in valid]
         if rows and len(rows) >= .8 * len(codes):
-            board_stats[key] = dict(day=breadth([v[0] for v in rows]), hour=breadth([v[1] for v in rows]))
+            board_day = breadth([v[0] for v in rows])
+            idx = index_returns.get(key)
+            divergence = (idx is not None and isfinite(idx) and idx >= -.30
+                          and board_day["advance"] <= .40 and board_day["median_pct"] < 0)
+            board_stats[key] = dict(day=board_day, hour=breadth([v[1] for v in rows]),
+                                    index_pct=idx, divergence=divergence)
     audit = dict(day=daily, hour=hourly, stress=stress, boards=board_stats,
-                 observed_returns=len(valid), universe=len(members))
+                 stress_reason=reason, sectors=participation, observed_returns=len(valid), universe=len(members))
     context = {}
     if stress:
         return context, audit

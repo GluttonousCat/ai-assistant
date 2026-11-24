@@ -11,6 +11,23 @@ from workflows.market import release_screen
 from workflows.quant.inputs.v4_context import V4Context
 
 
+def test_frozen_panel_can_include_stocks_outside_the_release_scope(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from core.local_state import write_json
+
+    end = "2026-11-23"
+    rows = [dict(ts_code=code, name=name, industry="软件", board=board) for code, name, board in (
+        ("600001.SH", "正常", "主板"), ("920001.BJ", "样本", "北交所"), ("300001.SZ", "*ST样本", "创业板"),
+    )]
+    write_json(tmp_path / "manifest.json", {"end": end, "members": rows})
+    stocks = [SimpleNamespace(code=m["ts_code"]) for m in rows[:2]]
+    monkeypatch.setattr(release_screen, "load_features", lambda path: (stocks, {"300001.SZ": "缺少行情"}))
+    monkeypatch.setattr(release_screen, "include_native", lambda series, path: (series, None))
+    monkeypatch.setattr(release_screen, "load_v4_context", lambda path: None)
+    series, exclusions, _ = release_screen.inputs(end, rows[:1], None, tmp_path)
+    assert [s.code for s in series] == ["600001.SH"] and exclusions == {}
+
+
 def test_resonance_keeps_every_qualifying_stock_without_a_daily_quota():
     stamp = pd.Timestamp("2026-11-23 15:00")
     ev = dict(native_30f=True, closing_risk_pct=2, close_location=.9, effort_60f=1.25)

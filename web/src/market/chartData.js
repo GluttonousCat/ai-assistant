@@ -23,7 +23,7 @@ export function signalMarkers(rows, { dailyEntry = false } = {}) {
   })
 }
 
-export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabel) {
+export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabel, releaseLabel) {
   switch (mode) {
     case 'tracking':
       return rows.filter((r) => r.tracking_signal).map((r) => ({
@@ -32,7 +32,7 @@ export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabe
     case 'v4':
     case 'resonance':
     case 'dual_volume': {
-      const version = mode === 'resonance' ? 'v1.1' : 'v1.0'
+      const version = mode === 'resonance' ? (releaseLabel || 'v1.1') : 'v1.0'
       if (timeframe !== '60F') return []
       const pinned = signalMarkers(rows).map((marker) => ({ ...marker, text: `${version} · ${marker.text}` }))
       const replay = rows.filter((row) => row.replay_watch).map((row) => ({

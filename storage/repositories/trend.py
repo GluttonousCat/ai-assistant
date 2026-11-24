@@ -35,14 +35,16 @@ def digest_stock_context(codes, trade_date):
     return {row["ts_code"]: row for row in rows}
 
 
-def universe(as_of: str, listed=False) -> list[dict]:
+def universe(as_of: str, listed=False, *, exact_listed=False) -> list[dict]:
     with PgClient(read_only=True) as pg:
         if listed and pg.table_exists("stock", "listed_universe_snapshot"):
+            snapshot_date = as_of if exact_listed else None
             # This is a current observed universe, not reconstructed historical
             # membership. Allow an earlier quote cutoff, recording fetched_at.
             rows = pg.fetch_df_stream("""WITH dates AS (
                 SELECT index_code,max(as_of_date) AS as_of_date
-                FROM stock.index_membership_snapshot GROUP BY index_code
+                FROM stock.index_membership_snapshot WHERE as_of_date<=coalesce(%s::date,'infinity'::date)
+                GROUP BY index_code
             ), membership AS (
                 SELECT m.ts_code,array_agg(DISTINCT m.index_code::text ORDER BY m.index_code::text) AS indices
                 FROM stock.index_membership_snapshot m JOIN dates d USING(index_code,as_of_date)
@@ -52,10 +54,12 @@ def universe(as_of: str, listed=False) -> list[dict]:
                 coalesce(m.indices,ARRAY[]::text[]) AS indices
                 FROM stock.listed_universe_snapshot u
                 LEFT JOIN membership m USING(ts_code)
-                WHERE u.snapshot_date=(SELECT max(snapshot_date) FROM stock.listed_universe_snapshot)
-                ORDER BY u.ts_code""").to_dict(orient="records")
+                WHERE u.snapshot_date=coalesce(%s::date,(SELECT max(snapshot_date) FROM stock.listed_universe_snapshot))
+                ORDER BY u.ts_code""", (snapshot_date, snapshot_date)).to_dict(orient="records")
             if rows:
                 return rows
+        if exact_listed:
+            return []
         return pg.fetch_df_stream(
             """WITH dates AS (
             SELECT index_code,max(as_of_date) AS as_of_date FROM stock.index_membership_snapshot
@@ -192,12 +196,12 @@ def published_chart_events(run_id, code):
                 SELECT scan.run_id,scan.version,scan.as_of,scan.created_at,signal.payload
                 FROM anchor JOIN stock.trend_scan scan ON scan.as_of <= anchor.as_of
                     AND scan.created_at <= anchor.created_at
-                    AND (scan.version=anchor.version OR (anchor.version='60f-resonance-v1.1'
-                         AND scan.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1')))
+                    AND (scan.version=anchor.version OR (anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2')
+                         AND (scan.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1') OR scan.version='60f-resonance-v1.1')))
                 JOIN stock.trend_signal signal ON signal.run_id=scan.run_id AND signal.ts_code=%s
             ), baseline AS (
                 SELECT s.* FROM snapshots s, anchor
-                WHERE anchor.version='60f-resonance-v1.1' AND s.version<>anchor.version
+                WHERE anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2') AND s.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1')
                 ORDER BY as_of DESC,created_at DESC,run_id DESC LIMIT 1
             ), events AS (
                 SELECT version,payload#>>'{trend60,origin}' AS origin,payload->>'bar_end' AS at,
@@ -206,7 +210,7 @@ def published_chart_events(run_id, code):
                 UNION ALL
                 SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,false
                 FROM snapshots CROSS JOIN LATERAL jsonb_array_elements(payload->'screen_events') e
-                WHERE version='60f-resonance-v1.1'
+                WHERE version IN ('60f-resonance-v1.1','60f-resonance-v1.2')
                 UNION ALL
                 SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,true
                 FROM baseline CROSS JOIN LATERAL jsonb_array_elements(payload->'screen_events') e

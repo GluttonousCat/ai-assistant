@@ -125,8 +125,8 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
   }, [timeframe])
 
   useEffect(() => {
-    api.current.markers.setMarkers(chartMarkers(rows, config?.selection_mode, timeframe, config?.fresh_reversal, referenceLabel))
-  }, [rows, config?.selection_mode, config?.fresh_reversal, timeframe, referenceLabel])
+    api.current.markers.setMarkers(chartMarkers(rows, config?.selection_mode, timeframe, config?.fresh_reversal, referenceLabel, config?.release_label))
+  }, [rows, config?.selection_mode, config?.fresh_reversal, config?.release_label, timeframe, referenceLabel])
 
   useEffect(() => {
     const state = api.current

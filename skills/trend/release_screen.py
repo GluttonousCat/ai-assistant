@@ -31,7 +31,7 @@ def chart_evidence(config, code, cutoff):
     from tools.market.trend_data import published_chart_events
 
     run_id = config.get("chart_run_id")
-    return {**config, "fills": release_fills(code, cutoff),
+    return {**config, "fills": release_fills(code, cutoff, include_resonance=config.get("release_label") == "v1.2"),
             "published": published_chart_events(run_id, code) if run_id else []}
 
 
@@ -68,7 +68,7 @@ def chart(frame, code, end, timeframe, settings, issue):
             stamps = pd.to_datetime(data.bar_end)
             marks = {}
 
-            version = "v1.1" if settings.get("selection_mode") == MODE else "v1.0"
+            version = settings.get("release_label", "v1.1") if settings.get("selection_mode") == MODE else "v1.0"
 
             def add(at, stage, family, replay=False, label=version):
                 if at:
@@ -98,7 +98,7 @@ def chart(frame, code, end, timeframe, settings, issue):
                 at = pd.Timestamp(fill["at"])
                 if at.time() == pd.Timestamp("09:30").time():
                     at += pd.Timedelta(hours=1)
-                add(at, "回测买入" if fill["side"] == "buy" else "回测卖出", fill["family"], label="v1.0")
+                add(at, "回测买入" if fill["side"] == "buy" else "回测卖出", fill["family"], label=fill.get("version") or "v1.0")
             data["screen_marks"] = stamps.map(marks)
     return dict(
         code=code,

@@ -33,6 +33,12 @@ def risk_name(name):
     return not value or "ST" in value or "退" in value
 
 
+def strategy_member(member):
+    code = member.get("ts_code") or ""
+    return (code.endswith((".SH", ".SZ")) and board_of(code) in {"主板", "创业板", "科创板"}
+            and not risk_name(member.get("name")))
+
+
 def fetch_listed_universe(existing_bj=()):
     import tushare as ts
 
