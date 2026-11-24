@@ -5,7 +5,7 @@ import json
 
 from core.config import get_config
 from tools.market.refresh_clock import expected_date
-from tools.market.refresh_state import refresh_lock
+from tools.market.refresh_state import read_state, refresh_lock, write_state
 from workflows.market.refresh import publish_snapshot
 
 
@@ -21,7 +21,11 @@ def main():
     with refresh_lock() as acquired:
         if not acquired:
             raise RuntimeError("行情更新进行中")
-        print(json.dumps(publish_snapshot(target, {})))
+        state = read_state()
+        snapshot = publish_snapshot(target, {})
+        if state.get("status") == "complete" and state.get("target") == target.isoformat():
+            write_state({**state, "snapshot": snapshot})
+        print(json.dumps(snapshot))
     return 0
 
 

@@ -47,7 +47,7 @@ export default function IntradayConfirmations({ rows, runId, industries }) {
   if (!rows) return null
   const shown = expanded ? rows : rows.slice(0, 3)
   return <section className="intraday-follow intraday-confirmations" aria-label="底部放量确认">
-    <h3>底部放量确认 <small>{rows.length} 只</small></h3>
+    <h3>底部放量确认 <small>未评分 · {rows.length} 只</small></h3>
     {rows.length ? <>
       <p>跟踪原有底部结构的突破与守稳，入场资格仍按候选规则判断。</p>
       <ul>{shown.map((row) => {

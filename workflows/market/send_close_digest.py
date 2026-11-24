@@ -23,7 +23,7 @@ from core.local_state import file_lock, read_json, write_json
 from core.logger import get_logger
 from skills.trend.digest import (
     DEFAULT_EMAIL_MIN_SCORE, IncompleteChart, delay_summary, export_csv, opportunity,
-    render_html, select_stocks, stock_cards,
+    render_html, score_threshold, select_stocks, stock_cards,
 )
 from skills.trend.screen_version import screen_version_label
 from tools.kline.calendar import is_trading_day
@@ -122,7 +122,9 @@ def _message(snapshot, cards, images, report_day, minimum, recipient, sender, *,
     run = snapshot["run_id"] if snapshot else "none"
     message_id = f"<afr.{kind}.{report_day}.{profile}.{run}.1@{sender.split('@')[1]}>"
     subject = ("[测试] " if test else "[预览] " if preview else "") + f"Alpha Finance Radar | {report_day} | "
-    subject += "行情更新延迟" if delayed else f"盘后 · ≥{minimum:g}分候选 {len(cards)}只"
+    threshold = score_threshold((snapshot or {}).get("metadata", {}).get("config", {}), minimum)
+    subject_threshold = threshold.replace(" ", "")
+    subject += "行情更新延迟" if delayed else f"盘后 · {subject_threshold}分候选 {len(cards)}只"
     text = f"{subject}\n数据截止: {snapshot['as_of'] if snapshot else '暂无'}（上海时间）\n"
     if snapshot and not delayed:
         text += f"筛选策略 {screen_version_label(snapshot.get('version'))}\n"
@@ -131,7 +133,7 @@ def _message(snapshot, cards, images, report_day, minimum, recipient, sender, *,
     elif not cards:
         text += "本期没有符合评分门槛的候选。\n"
     else:
-        text += f"盘后评分 ≥ {minimum:g}/100。\n"
+        text += f"盘后评分 {threshold}/100。\n"
     last_group = None
     for card in cards:
         row = card["row"]

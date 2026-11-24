@@ -182,7 +182,7 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
       {active && <span className="trend-ohlc">{timeLabel(active.time, timeframe)}　开 {active.open.toFixed(2)}　高 {active.high.toFixed(2)}　低 {active.low.toFixed(2)}　收 {active.close.toFixed(2)}</span>}
       {active?.startup_count > 0 && ['early', 'dual'].includes(config?.selection_mode) && <span className="trend-legend-fast">{active.pattern_label || ''} · {active.setup_phase === 'pullback_resume' ? '回调再起，本轮' : '本段'}第 {active.startup_count} 阳 / {active.startup_age} 根K线</span>}
     </div>
-    {isReleaseMode(config?.selection_mode) && timeframe === '1D' ? <div className="trend-signal-legend">切换到 60F 可查看 v1.0 观察、入场候选与回测成交</div> :
+    {isReleaseMode(config?.selection_mode) && timeframe === '1D' ? <div className="trend-signal-legend">切换到 60F 可查看本版观察与入场候选</div> :
       config?.selection_mode !== 'tracking' && <div className="trend-signal-legend" aria-label="信号类型图例"><OpportunityBadge value="trend_pullback" /><OpportunityBadge value="base_rebound" /><span>{isReleaseMode(config?.selection_mode) ? '圆点为观察 · 方块为盘后入场候选 · 箭头为全池回测买卖' : '箭头 / 方块为确认 · 圆点为观察 · 灰色为起势背景'}</span></div>}
     <div ref={host} className="trend-chart" aria-label={`${timeframe === '1D' ? '日K' : '60分钟K线'}、均线及成交量，可拖动缩放`} />
   </>

@@ -1,14 +1,15 @@
-"""Presentation and provisional hourly observations for the deployed v1.0 screen."""
+"""Presentation and provisional hourly observations for frozen and current screens."""
 
 import json
 
 import pandas as pd
 
-from skills.trend.screen_version import is_release_config
+from skills.trend.screen_version import is_release_config, screen_version_label
 from skills.trend.volume_trend import hourly_trend_signals
 from skills.trend.hourly_watch import watch_events
 
-VERSION = "60f-dual-volume-v1.0"
+from skills.trend.resonance import MODE, VERSION
+
 LABELS = {"base_rebound": "底部反转", "trend_pullback": "趋势回调"}
 
 
@@ -67,12 +68,14 @@ def chart(frame, code, end, timeframe, settings, issue):
             stamps = pd.to_datetime(data.bar_end)
             marks = {}
 
-            def add(at, stage, family, replay=False):
+            version = "v1.1" if settings.get("selection_mode") == MODE else "v1.0"
+
+            def add(at, stage, family, replay=False, label=version):
                 if at:
-                    item = {"stage": stage, "family": family, "replay": replay}
+                    item = {"stage": stage, "family": family, "replay": replay, "version": label}
                     group = marks.setdefault(pd.Timestamp(at), [])
                     for previous in group:
-                        if (previous["stage"], previous["family"]) == (stage, family):
+                        if (previous["stage"], previous["family"], previous["version"]) == (stage, family, label):
                             previous["replay"] &= replay
                             break
                     else:
@@ -80,21 +83,22 @@ def chart(frame, code, end, timeframe, settings, issue):
 
             for event in settings.get("screen_events", []):
                 if pd.Timestamp(event["at"]) <= pd.Timestamp(end):
-                    replay = True
+                    replay = settings.get("selection_mode") != MODE
                     add(event["origin"], "形态观察", event["family"], replay)
                     if event["entry"]:
                         add(event["at"], "入场候选", event["family"], replay)
             for event in settings.get("published", []):
-                add(event["origin"], "形态观察", event["family"])
+                label = screen_version_label(event["version"]) if event.get("version") else version
+                add(event["origin"], "形态观察", event["family"], event.get("replay", False), label)
                 if event["entry"]:
-                    add(event["at"], "入场候选", event["family"])
+                    add(event["at"], "入场候选", event["family"], event.get("replay", False), label)
             add(settings.get("origin"), "形态观察", settings.get("pattern"))
             add(settings.get("decision"), "入场候选", settings.get("pattern"))
             for fill in settings.get("fills", []):
                 at = pd.Timestamp(fill["at"])
                 if at.time() == pd.Timestamp("09:30").time():
                     at += pd.Timedelta(hours=1)
-                add(at, "回测买入" if fill["side"] == "buy" else "回测卖出", fill["family"])
+                add(at, "回测买入" if fill["side"] == "buy" else "回测卖出", fill["family"], label="v1.0")
             data["screen_marks"] = stamps.map(marks)
     return dict(
         code=code,
@@ -140,6 +144,8 @@ def observe_prefix(minute, daily, cutoff):
         eligible=False,
         setup_watch=True,
         state="盘中观察",
+        evidence=dict(closing_risk_pct=risk, close_location=float(event.close_location),
+                      effort_60f=float(event.effort_60f)),
         score=round(80 - 2 * risk, 2),
         pattern=family,
         pattern_label=LABELS[family],

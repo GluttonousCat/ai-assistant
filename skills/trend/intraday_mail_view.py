@@ -37,7 +37,7 @@ def ranked_section(rows, charts, tracked, locations, *, title, caption, anchor, 
         directory.append(f'<a href="#{escape(row_id)}" style="display:inline-block;padding:2px 7px 2px 0;'
                          f'color:{_GOLD}">{escape(row["name"])} {score}</a>')
         status = row.get("state") or "观察"
-        if scale == 80:
+        if anchor != "previous":
             when = str(row.get("watch_since") or "")[11:16]
             if row.get("new_today"):
                 status = f"{when} 新结构达标" if when and row.get("watch_status") == "new_structure" else (
@@ -49,7 +49,7 @@ def ranked_section(rows, charts, tracked, locations, *, title, caption, anchor, 
         follow = tracked.get(code, {})
         events = "；".join(follow.get("events") or [])
         details = []
-        if scale == 80:
+        if anchor != "previous":
             if row.get("risk_pct") is not None:
                 details.append(f'风险距离 {row["risk_pct"]:.2f}%')
             if row.get("stop_price") is not None:

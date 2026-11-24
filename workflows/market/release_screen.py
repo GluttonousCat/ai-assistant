@@ -1,4 +1,4 @@
-"""Publish the close-of-session signal list from the fixed dual-setup v1.0 rules."""
+"""Publish the close-of-session signal list from the volume-price setups and market participation."""
 
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -10,7 +10,9 @@ from core.config import get_config
 from core.local_state import read_json
 from skills.quant.v4_bid_curve import declare_limits
 from skills.quant.v4_native_patterns import native_orders
-from skills.trend import MIN_CANDIDATE_SCORE
+from skills.trend import RESONANCE_MIN_SCORE
+from skills.trend.resonance import MODE, describe, score_setup
+from workflows.market.resonance import market_context
 from skills.trend.release_screen import LABELS, VERSION
 from skills.trend.volume_trend import _market_state
 from tools.market.backtest_data import input_dates, quotes
@@ -21,17 +23,32 @@ from workflows.quant.inputs.v4_features import load_features, prepare_stock
 from workflows.quant.inputs.v4_native_events import include_native
 from workflows.quant.inputs.v4_universe import START, WARMUP, _context
 from workflows.quant.studies.v4_bid_curve import _curve
-from workflows.quant.studies.v4_exit_windows import MIXES, exit_terms
-from workflows.quant.studies.v4_opportunity_mix import MixAccount
+from workflows.quant.studies.v4_exit_windows import exit_terms
 from workflows.quant.studies.volume_trend_30f import PLAN
 
 
-LANES = {
-    "sector": "行业领先",
-    "peer": "同行相对强度",
-    "gap": "深跌缺口承接",
-    "steps": "阶梯缩量回调",
-}
+def selected_signals(stocks, day, context):
+    selected = []
+    for stock in stocks:
+        if stock.code not in context:
+            continue
+        signals = []
+        for signal in stock.signals:
+            if not signal["preferred"] or stock.times[signal["i"]].normalize() != day:
+                continue
+            evidence = signal["evidence"]
+            if not any(evidence.get(key) for key in ("native_30f", "staircase", "spring")):
+                continue
+            score = score_setup(evidence, context[stock.code])
+            if score is None:
+                continue
+            bid = "uncapped" if evidence.get("native_pattern") == "gap_recovery" else "market_bid"
+            signals.append({**signal, "score": score, "evidence": {
+                **evidence, "resonance": context[stock.code], "opening_bid_mode": bid,
+            }})
+        if signals:
+            selected.append(replace(stock, signals=signals))
+    return selected
 
 
 def _batch(args):
@@ -135,19 +152,17 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
         or len(stocks) + len(issues) != len(members)
         or str(ctx.clock[-1].date()) != end
     ):
-        raise ValueError("v1.0行情覆盖或截止日不一致")
+        raise ValueError("策略行情覆盖或截止日不一致")
     policy_ctx, _ = exit_terms(ctx, "keep_tail", PLAN)
     day = pd.Timestamp(end)
     policy = policy_ctx.policies[day]
-    selected = MixAccount(stocks, ctx, members).signals(MIXES[3])
+    context, breadth = market_context(members, ctx.clock[-1])
+    if breadth.get("stress"):
+        policy = replace(policy, risk_multiplier=0.0, allow_add=False)
+    selected = selected_signals(stocks, day, context)
     selected = declare_limits(selected, ctx.policies, _curve("moderate_discount"))
-    signals = []
-    for s in selected:
-        for sig in reversed(s.signals):
-            i = sig["i"]
-            if s.times[i].normalize() == day and sig["preferred"]:
-                signals.append((s, sig))
-                break
+    signals = [(stock, max(stock.signals, key=lambda sig: (sig["score"], sig["leg"])))
+               for stock in selected]
     signals.sort(key=lambda pair: (-pair[1]["score"], pair[0].code))
     stamp = str(ctx.clock[-1])
     rows = {
@@ -165,19 +180,10 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
         for m in members
     }
     for stock in selected:
-        events = []
-        for sig in stock.signals:
-            if not sig["preferred"]:
-                continue
-            decision = stock.times[sig["i"]]
-            if decision > ctx.clock[-1]:
-                continue
-            events.append({
-                "origin": sig["leg"], "at": decision.isoformat(), "family": sig["family"],
-                "entry": policy_ctx.policies[decision.normalize()].risk_multiplier > 0,
-            })
-        if events:
-            rows[stock.code]["screen_events"] = events
+        rows[stock.code]["screen_events"] = [
+            {"origin": sig["leg"], "at": stamp, "family": sig["family"], "entry": policy.risk_multiplier > 0}
+            for sig in stock.signals
+        ]
     for rank, (stock, sig) in enumerate(signals):
         i, evidence = sig["i"], sig["evidence"]
         scale = stock.data["scale"][i]
@@ -186,7 +192,7 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
         family = sig["family"]
         allowed = policy.risk_multiplier > 0
         state = "次日开盘待核价" if allowed else "市场暂停新仓"
-        reason = f"{LABELS[family]} · {LANES[evidence['opportunity_lane']]} · {state}"
+        reason = f"{LABELS[family]} · {describe(evidence['resonance'])} · {state}"
         bid = evidence.get("declared_auction_limit")
         if bid is not None:
             reason += f"，预挂上限 {bid:.2f} 元"
@@ -199,9 +205,7 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
             pattern_label=LABELS[family],
             reason=reason,
             opportunity_rank=rank + 1,
-            score=round(
-                100 - (100 - MIN_CANDIDATE_SCORE) * rank / max(1, len(signals) - 1), 2
-            ),
+            score=sig["score"],
             trend60=dict(
                 origin=sig["leg"], ready=allowed, fresh=True, state=LABELS[family]
             ),
@@ -223,11 +227,13 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
     )
     metadata = dict(
         **stats,
-        config=dict(selection_mode="dual_volume", risk_setups=True),
+        config=dict(selection_mode=MODE, risk_setups=True),
         start=START,
         factor_latest=end,
         price_basis="forward_asof",
-        tracking_min_score=MIN_CANDIDATE_SCORE,
+        tracking_min_score=RESONANCE_MIN_SCORE,
+        score_scale=100,
+        market_breadth=breadth,
         strategy_version=VERSION,
         market_policy=asdict(policy),
         opportunity_watch=len(signals),
@@ -236,6 +242,6 @@ def scan(target, progress=None, panel=None, *, frozen_members=None):
         opportunity_patterns=dict(
             Counter(r["pattern"] for r in rows.values() if r["eligible"])
         ),
-        method="60F双形态、原生30F、行业与市场情绪。分数表示当日候选优先级，次日开盘仍须核验价格、仓位和可成交性。",
+        method=f"60F双形态、原生30F、行业与市场情绪。分数表示量价与市场参与度的绝对分数，严格大于{RESONANCE_MIN_SCORE:g}分入选，无每日名额，次日开盘仍须核验价格、仓位和可成交性。",
     )
     return stamp, metadata, list(rows.values())

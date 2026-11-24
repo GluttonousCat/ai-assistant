@@ -6,7 +6,7 @@ export default function HourlyWatches({ rows, runId }) {
   const [all, setAll] = useState(false)
   if (!rows) return null
   return <section className="intraday-follow intraday-confirmations">
-    <h3>60F 量价启动观察 <small>{rows.length} 条</small></h3>
+    <h3>60F 量价启动观察 <small>未评分 · {rows.length} 条</small></h3>
     <p>按信号时间排列。开仓资格由盘后策略单独核验。</p>
     <ul>{(all ? rows : rows.slice(0, 5)).map((row) => {
       const key = row.ts_code + row.at

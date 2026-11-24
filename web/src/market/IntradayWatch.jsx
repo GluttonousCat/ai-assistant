@@ -1,3 +1,4 @@
+import MarketBreadth from './MarketBreadth'
 import { useEffect, useMemo, useState } from 'react'
 import { platformApi } from '../platformApi'
 import { startPolling } from '../lib/polling'
@@ -7,7 +8,7 @@ import IndustryLabel from './IndustryLabel'
 import IntradayFollowUp from './IntradayFollowUp'
 import IntradayConfirmations from './IntradayConfirmations'
 import HourlyWatches from './HourlyWatches'
-import { compareStockScores, stockSearchText, meetsDisplayScore, MIN_DISPLAY_SCORE } from './stockList'
+import { compareStockScores, stockSearchText } from './stockList'
 import { opportunityFor } from './opportunities'
 import TrendChart from './TrendChart'
 import './intraday.css'
@@ -53,7 +54,7 @@ export default function IntradayWatch({ industries }) {
       } finally { if (!signal.aborted) setBusy(false) }
     }, { pauseWhenHidden: true, onError: (error) => setError(error.message) })
   }, [revision])
-  const candidates = useMemo(() => (report?.data || []).filter(meetsDisplayScore), [report])
+  const candidates = report?.data || EMPTY
   const rows = useMemo(() => candidates.filter((r) =>
     (!query || stockSearchText(r, industries).includes(query.trim().toUpperCase()))
     && (!kind || opportunityFor(r).key === kind)
@@ -83,7 +84,8 @@ export default function IntradayWatch({ industries }) {
     {job?.status === 'error' && <div className="trend-notice" role="status">本轮更新尚未完成，{job.attempts >= 3 ? '已达本轮重试上限，将等待下一时点' : '后台保留断点重试'}。下方仍为最近一次成功结果。</div>}
     {error && <div className="trend-notice error" role="alert">{error}</div>}
     {busy && !report ? <div className="trend-placeholder">正在读取已发布盘中观察…</div> : !report?.as_of ? <div className="trend-placeholder">{report?.note || '等待离线采集与扫描完成。'}</div> : <>
-      <div className="intraday-scope"><b>观察截止 {String(report.as_of).replace('T', ' ').slice(0, 16)}</b><span>今日已收盘{slots.length}根 · 日K背景截至 {String(report.daily_as_of).slice(0, 10)}</span><p>{report.score_scope}。所有记录均为观察，尚未满足完整日K入场确认。</p></div>
+      <div className="intraday-scope"><b>观察截止 {String(report.as_of).replace('T', ' ').slice(0, 16)}</b><span>今日已收盘{slots.length}根 · 日K背景截至 {String(report.daily_as_of).slice(0, 10)}</span><p>{report.score_scope}。所有记录均为观察，等待盘后30F量价与仓位复核。</p></div>
+      <MarketBreadth value={report.market_breadth} />
       <IntradayFollowUp rows={report.follow_up} industries={industries} />
       <HourlyWatches key={report.run_id} rows={report.hourly_watches} runId={report.run_id} />
       <IntradayConfirmations key={`${report.run_id}:${report.created_at}`} rows={report.base_confirmations} runId={report.run_id} industries={industries} />
@@ -91,13 +93,13 @@ export default function IntradayWatch({ industries }) {
       <div className="tracking-stats intraday-stats">
         <div><span>采集范围</span><strong>{report.universe}<small>只</small></strong><p>当前已保存的非ST股票池</p></div>
         <div><span>已完成前缀可得</span><strong>{report.collected}<small>只</small></strong><p>{report.collection_failed}只获取不完整，未据此推荐</p></div>
-        <div><span>盘中观察候选 · ≥{MIN_DISPLAY_SCORE}分</span><strong>{candidates.length}<small>只</small></strong><p>复用现行60F结构 · 保留风险门槛</p></div>
+        <div><span>盘中观察候选 · ＞{report.minimum_score}分</span><strong>{candidates.length}<small>只</small></strong><p>复用现行60F结构 · 保留风险门槛</p></div>
         <div><span>今日新达标</span><strong>{candidates.filter((r) => r.new_today).length}<small>只</small></strong><p>包括新结构和本日转入的既有结构</p></div>
       </div>
       <div className="intraday-filters"><input aria-label="搜索盘中观察" placeholder="名称 / 代码 / 二级行业" value={query} onChange={(e) => setQuery(e.target.value)} /><select aria-label="盘中机会类型" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">全部机会</option><option value="trend_pullback">趋势回调</option><option value="base_rebound">底部反转</option></select><select aria-label="盘中观察阶段" value={stage} onChange={(e) => setStage(e.target.value)}><option value="">全部观察</option><option value="new">今日新达标</option><option value="continued">其他观察</option></select><span>{rows.length}只 · 免费网页行情快照，非实时推送</span></div>
       <div className="trend-workspace">
-        <div className="trend-stock-panel"><div className="trend-list-heading">评分 ≥{MIN_DISPLAY_SCORE} · 从高到低</div><div className="trend-stock-list">
-          {rows.map((r) => <div key={r.ts_code} className={`trend-stock-row ${r.ts_code === code ? 'selected' : ''}`}><button className="trend-stock-select" onClick={() => setCode(r.ts_code)}><span><span className="stock-name-line"><b>{r.name}</b><IndustryLabel code={r.ts_code} industries={industries} /></span><small>{r.ts_code} · {r.board}</small><OpportunityBadge value={r} /><small>{observationLabel(r)} · 第{r.trend60.age_bars}根</small></span><span><b>{r.score.toFixed(1)}<small>/ 80分</small></b><small>风险 {r.risk_pct.toFixed(2)}%</small></span></button></div>)}
+        <div className="trend-stock-panel"><div className="trend-list-heading">评分 ＞{report.minimum_score} · 从高到低</div><div className="trend-stock-list">
+          {rows.map((r) => <div key={r.ts_code} className={`trend-stock-row ${r.ts_code === code ? 'selected' : ''}`}><button className="trend-stock-select" onClick={() => setCode(r.ts_code)}><span><span className="stock-name-line"><b>{r.name}</b><IndustryLabel code={r.ts_code} industries={industries} /></span><small>{r.ts_code} · {r.board}</small><OpportunityBadge value={r} /><small>{observationLabel(r)}{r.trend60.age_bars != null && ` · 第${r.trend60.age_bars}根`}</small></span><span><b>{r.score.toFixed(2)}<small>/ {report.score_scale || 80}分</small></b><small>风险 {r.risk_pct.toFixed(2)}%</small></span></button></div>)}
           {!rows.length && <div className="intraday-empty">没有符合本次条件的观察候选。</div>}
         </div></div>
         <div className="trend-detail-panel">

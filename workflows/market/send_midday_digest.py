@@ -52,7 +52,7 @@ def _serialize(report, recipient, sender, *, preview=False):
     previous, charts, issue = prepare_charts(report, minimum)
     if issue and not preview:
         raise PreviousSnapshotUnavailable(issue)
-    html, text, csv, counts = render(report, minimum=minimum, previous=previous, charts=charts, previous_issue=issue)
+    html, text, csv, counts = render(report, previous_minimum=minimum, previous=previous, charts=charts, previous_issue=issue)
     subject = (f"{'[预览] ' if preview else ''}午间60F观察｜{report['as_of'][:10]} · "
                f"{counts['new']} 只新达标 · 高分候选走势")
     key = sha256(f"{recipient}|{report['run_id']}".encode()).hexdigest()[:24]

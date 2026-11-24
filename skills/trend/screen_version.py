@@ -10,4 +10,4 @@ def screen_version_label(version):
 
 
 def is_release_config(config):
-    return config.get("selection_mode") in ("dual_volume", "v4")
+    return config.get("selection_mode") in ("resonance", "dual_volume", "v4")

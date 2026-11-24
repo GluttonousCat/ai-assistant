@@ -8,7 +8,7 @@ import pandas as pd
 
 from core.logger import get_logger
 from skills.trend.screen_version import is_release_config
-from skills.trend import MIN_CANDIDATE_SCORE
+from skills.trend import RESONANCE_MIN_SCORE
 from skills.trend.base_confirmation import confirmation_today
 from skills.trend.intraday_followup import build_followup, visible_followup
 from skills.trend.mtf import MtfConfig, minute_context
@@ -31,7 +31,7 @@ def mark_watch_entries(rows, previous_rounds, cutoff):
 
     def record(row, stamp):
         code = row["ts_code"]
-        if row["score"] < MIN_CANDIDATE_SCORE:
+        if row["score"] <= RESONANCE_MIN_SCORE:
             state[code] = ("below_threshold", None, None)
             return
         origin = str((row.get("trend60") or {}).get("origin") or "").replace("T", " ")
@@ -82,7 +82,14 @@ def dashboard():
             public["follow_up"] = _legacy_followup(report["run_id"], report["created_at"])
         except Exception as error:
             logger.warning("历史轮次跟踪暂缺: %s", type(error).__name__)
-    return {**public, "data": rank_candidates(report["data"]), "schedule": intraday_schedule()}
+    candidates = rank_candidates([r for r in report["data"] if r["score"] > RESONANCE_MIN_SCORE])
+    statuses = dict(report.get("statuses", {}))
+    removed = len(report["data"]) - len(candidates)
+    if removed and "candidate" in statuses:
+        statuses["candidate"] -= removed
+        statuses["filtered"] = statuses.get("filtered", 0) + removed
+    return {**public, "data": candidates, "statuses": statuses,
+            "minimum_score": RESONANCE_MIN_SCORE, "schedule": intraday_schedule()}
 
 
 def chart(code, run_id=None, timeframe="60F"):

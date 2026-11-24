@@ -6,7 +6,8 @@ from io import StringIO
 import math
 from operator import ge, gt
 
-from skills.trend import MIN_CANDIDATE_SCORE
+from skills.trend import RESONANCE_MIN_SCORE, MIN_CANDIDATE_SCORE
+from skills.trend.resonance import MODE
 from skills.trend.chart_history import stock_chart as stock_detail
 from skills.trend.screen_version import screen_version_label
 from skills.trend.release_screen import chart_config
@@ -14,6 +15,7 @@ from tools.market.chart_image import DIGEST_DAILY_BARS, MINUTE_BARS, opportunity
 from tools.market.trend_data import digest_stock_context
 from tools.market.universe import risk_name
 
+INLINE_CHART_BUDGET = 4 * 1024 * 1024
 DEFAULT_EMAIL_MIN_SCORE = MIN_CANDIDATE_SCORE
 CHARTS = {
     "1D": ("日 K", f"近期 {DIGEST_DAILY_BARS} 根 · 下方为最长近 5 年概览"),
@@ -25,10 +27,18 @@ class IncompleteChart(ValueError):
     """Published chart inputs do not cover the required cutoff or adjustment basis."""
 
 
+def score_threshold(config, minimum):
+    if config.get("selection_mode") == MODE and minimum <= RESONANCE_MIN_SCORE:
+        return f"＞ {RESONANCE_MIN_SCORE:g}"
+    return f"≥ {minimum:g}"
+
+
 def select_stocks(snapshot, minimum=None, observations=True, *, exclusive=False):
     cfg = snapshot["metadata"]["config"]
     if minimum is None:
         minimum = snapshot["metadata"].get("tracking_min_score", 60.)
+    if cfg.get("selection_mode") == MODE and minimum <= RESONANCE_MIN_SCORE:
+        minimum, exclusive = RESONANCE_MIN_SCORE, True
     meets_threshold = gt if exclusive else ge
     selected = []
     for row in snapshot["data"]:
@@ -56,10 +66,11 @@ def stock_cards(snapshot, rows):
     context = digest_stock_context([row["ts_code"] for row in rows], daily_day)
     run_key = str(snapshot["run_id"]).replace("-", "")[:12]
     cards = []
+    image_bytes = 0
     for row in rows:
         code = row["ts_code"]
         charts = {}
-        for period in CHARTS:
+        for period in CHARTS if image_bytes < INLINE_CHART_BUDGET else ():
             cutoff = timeframes.get(period, {}).get("as_of", snapshot["as_of"])
             detail = stock_detail(code, snapshot["metadata"]["start"], cutoff,
                                   chart_config(snapshot["metadata"]["config"], row, snapshot["run_id"]), period)
@@ -70,6 +81,7 @@ def stock_cards(snapshot, rows):
                 raise IncompleteChart(f"{code} {period} 前复权因子待核验")
             cid = f"stock-{code.replace('.', '-')}-{period.lower()}.{run_key}@afr.invalid"
             charts[period] = {"cid": cid, "png": render_digest_chart(detail, period, stop=_number(row.get("stop_price")))}
+        image_bytes += sum(len(chart["png"]) for chart in charts.values())
         info = context.get(code, {})
         cards.append({"row": row, "charts": charts, "industry_l2": info.get("industry_l2"),
                       "notes": stock_notes(row, info)})
@@ -145,6 +157,8 @@ def stock_notes(row, context):
 
 def _stock_figures(card, number):
     name = escape(card["row"]["name"])
+    if not card["charts"]:
+        return '<p style="color:#52645f">日K与60F图可在股票行情页按代码查看。</p>'
     figures = []
     for period, (title, caption) in CHARTS.items():
         cid = escape(card["charts"][period]["cid"], quote=True)
@@ -186,6 +200,7 @@ def render_html(snapshot, cards, report_day: date, minimum=DEFAULT_EMAIL_MIN_SCO
     alert = ("测试邮件" if test else "本地预览" if preview else "行情更新延迟" if delayed else
              "休市日报" if snapshot and cutoff[:10] != report_day.isoformat() else "盘后日报")
     version = f"　·　筛选策略 {screen_version_label(snapshot.get('version'))}" if snapshot and not delayed else ""
+    threshold = score_threshold((snapshot or {}).get("metadata", {}).get("config", {}), minimum)
     directory, groups = [], []
     for eligible, anchor, title, color in (
         (True, "entries", "已满足入场条件", "#14634c"),
@@ -217,7 +232,7 @@ def render_html(snapshot, cards, report_day: date, minimum=DEFAULT_EMAIL_MIN_SCO
 <tr><td bgcolor="#183d33" style="padding:16px 18px;color:#ffffff">
 <p style="margin:0 0 6px;color:#d8e9df;font-size:14px;line-height:1.5">Alpha Finance Radar · {alert}{version}</p>
 <h1 style="margin:0;font-size:26px;line-height:1.35">盘后选股简报</h1>
-<p style="margin:8px 0 0;color:#eef4f0;font-size:15px;line-height:1.6">{report_day}　·　盘后评分 ≥ {minimum:g}/100</p></td></tr>
+<p style="margin:8px 0 0;color:#eef4f0;font-size:15px;line-height:1.6">{report_day}　·　盘后评分 {threshold}/100</p></td></tr>
 <tr><td id="directory" bgcolor="#e4ece6" style="padding:10px 16px;color:#213c32;font-size:16px;line-height:1.65">
 <p style="margin:0;color:#496056;font-size:14px;line-height:1.6">数据截至 {escape(cutoff)}（上海时间）</p>
 {summary}</td></tr>

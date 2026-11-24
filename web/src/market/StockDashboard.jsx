@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { platformApi } from '../platformApi'
 import { startPolling } from '../lib/polling'
 import TrendChart from './TrendChart'
+import MarketBreadth from './MarketBreadth'
 import MarketFreshness from './MarketFreshness'
 import useStockChart from './useStockChart'
 import OpportunityBadge from './OpportunityBadge'
@@ -46,6 +47,7 @@ export default function StockDashboard({ user }) {
   const releaseMode = isReleaseMode(snapshot?.metadata?.config?.selection_mode)
   const riskMode = !!snapshot?.metadata?.config?.risk_setups
   const freshMode = !!snapshot?.metadata?.config?.fresh_reversal
+  const [visibleCount, setVisibleCount] = useState(250)
   const [board, setBoard] = useState('')
   const SCREEN_TIMEFRAME = mtfMode ? '1D' : '60F'
   const [busy, setBusy] = useState(true)
@@ -126,7 +128,7 @@ export default function StockDashboard({ user }) {
   }
   function exportCsv() {
     const escape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
-    const csv = [['代码', '名称', '板块', '60F原始起点', '反转根数', '距起点ATR', '入场周期', '机会分类', '母趋势背景', '母趋势截止', '回调日K根数', '局部触发', '机会类型', '状态', releaseMode ? '当日排序分' : '质量分', '60F趋势背景', '本轮转强时间', '前次起势背景时间', '结构证据', '收复位', '推进阳线数', '启动总根数', '本段效率', 'ER20', 'ADX', '参考止损', '风险距离%', '筛选解释', '策略截止', '筛选版本'], ...rows.map((r) => [r.ts_code, r.name, r.board, r.trend60?.origin, r.trend60?.age_bars, r.trend60?.gain_atr, SCREEN_TIMEFRAME, opportunityFor(r).label, r.parent_trend_label, r.parent_context_end, r.parent_pullback_bars, r.local_trigger_label, r.pattern_label, r.state, r.score, r.trend60?.state, r.startup?.start || (r.eligible ? r.bar_end : ''), r.startup?.parent_start, r.startup?.evidence, r.startup?.neckline, r.startup?.bullish_count, r.startup?.age_bars, r.startup?.efficiency, r.metrics?.efficiency, r.metrics?.adx, r.stop_price, r.risk_pct, r.reason, viewAsOf, snapshot.version])].map((r) => r.map(escape).join(',')).join('\r\n')
+    const csv = [['代码', '名称', '板块', '60F原始起点', '反转根数', '距起点ATR', '入场周期', '机会分类', '母趋势背景', '母趋势截止', '回调日K根数', '局部触发', '机会类型', '状态', snapshot.metadata.config.selection_mode === 'resonance' ? '量价共振分' : releaseMode ? '当日排序分' : '质量分', '60F趋势背景', '本轮转强时间', '前次起势背景时间', '结构证据', '收复位', '推进阳线数', '启动总根数', '本段效率', 'ER20', 'ADX', '参考止损', '风险距离%', '筛选解释', '策略截止', '筛选版本'], ...rows.map((r) => [r.ts_code, r.name, r.board, r.trend60?.origin, r.trend60?.age_bars, r.trend60?.gain_atr, SCREEN_TIMEFRAME, opportunityFor(r).label, r.parent_trend_label, r.parent_context_end, r.parent_pullback_bars, r.local_trigger_label, r.pattern_label, r.state, r.score, r.trend60?.state, r.startup?.start || (r.eligible ? r.bar_end : ''), r.startup?.parent_start, r.startup?.evidence, r.startup?.neckline, r.startup?.bullish_count, r.startup?.age_bars, r.startup?.efficiency, r.metrics?.efficiency, r.metrics?.adx, r.stop_price, r.risk_pct, r.reason, viewAsOf, snapshot.version])].map((r) => r.map(escape).join(',')).join('\r\n')
     const url = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' }))
     const a = document.createElement('a'); a.href = url; a.download = `${SCREEN_TIMEFRAME}筛选_${viewAsOf.slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url)
   }
@@ -151,12 +153,13 @@ export default function StockDashboard({ user }) {
     <MarketFreshness value={freshness} />
     {releaseMode && lookup && !rows.some((r) => r.ts_code === lookup) && <HistoryChart code={lookup} snapshot={snapshot} />}
     {snapshot && <>
+      <MarketBreadth value={meta.market_breadth} />
       {releaseMode && <p className="trend-list-note">{meta.method} 当前计划总仓上限 {Math.round(meta.market_policy.exposure_cap * 100)}%{meta.market_policy.risk_multiplier === 0 && '，暂停新仓'}。</p>}
       {snapshot.latest_rules_version && snapshot.version !== snapshot.latest_rules_version && <div className="trend-notice">当前沿用已发布的策略规则，新版规则尚未启用。行情更新会重算现有规则，数据日期以更新状态为准。</div>}
       <div className="trend-cards">
         <div><span>扫描股票池</span><strong>{meta.universe.toLocaleString()}<small>只</small></strong><p>{freshMode || releaseMode ? '非ST上市股票 · 按板块区分' : '五指数成分去重'}</p></div>
-        <div className="trend-card-gold"><span>{releaseMode ? 'v1.0 次日开盘候选' : mtfMode ? '日K入场候选' : dualMode ? '两类机会确认' : earlyMode ? '启动第2—4阳候选' : '规则通过'}</span><strong>{viewMeta.eligible}<small>只</small></strong><p>{meta.opportunity_patterns ? `趋势回调 ${meta.opportunity_patterns.trend_pullback || 0} · 反转候选 ${meta.opportunity_patterns.base_rebound || 0}` : riskMode ? `首次回调 ${viewMeta.patterns?.["趋势首次回调"] || 0} · 缺口 ${viewMeta.patterns?.["低位缺口守稳"] || 0}` : freshMode ? `阴跌 ${viewMeta.patterns?.["阴跌反转"] || 0} · 深坑 ${viewMeta.patterns?.["深坑反转"] || 0}` : dualMode ? `趋势回调 ${viewMeta.patterns?.['趋势回调'] || 0} · 修复 ${viewMeta.patterns?.[mtfMode ? '止跌修复' : '阴跌/砸坑反弹'] || 0}` : earlyMode ? `2阳 ${viewMeta.states['启动第2阳'] || 0} · 3阳 ${viewMeta.states['启动第3阳'] || 0} · 4阳 ${viewMeta.states['启动第4阳'] || 0}` : `突破 ${viewMeta.states['突破候选'] || 0} · 回踩 ${viewMeta.states['回踩候选'] || 0}`}</p></div>
-        <div><span>{releaseMode ? 'v1.0 盘后观察' : meta?.parent_context_version ? '日K母趋势背景 · 60F反转 / 回调再起 · 盘后观察' : mtfMode ? riskMode ? '60F结构机会观察' : freshMode ? '60F早期反转观察' : '60F趋势就绪' : earlyMode ? '首阳观察' : '趋势观察'}</span><strong>{releaseMode ? meta.opportunity_watch : mtfMode ? (riskMode ? meta.opportunity_watch : freshMode ? meta.reversal_watch : meta.trend_ready) || 0 : viewMeta.states[earlyMode ? '首阳观察' : '趋势观察'] || 0}<small>只</small></strong><p>{releaseMode ? '先看60F量价，再结合30F、行业和大盘筛选' : meta.parent_context_version ? '区分上涨回调再起与下跌/整理中的反转候选' : mtfMode ? '仍须日K转强确认，不直接买入' : meta.config.track_swing_context ? `回调再起 ${viewMeta.states['回调再起观察'] || 0} 只见“再起”` : earlyMode ? '启动待确认，不预判后续连阳' : '保留趋势，等待确认'}</p></div>
+        <div className="trend-card-gold"><span>{releaseMode ? '次日开盘候选' : mtfMode ? '日K入场候选' : dualMode ? '两类机会确认' : earlyMode ? '启动第2—4阳候选' : '规则通过'}</span><strong>{viewMeta.eligible}<small>只</small></strong><p>{meta.opportunity_patterns ? `趋势回调 ${meta.opportunity_patterns.trend_pullback || 0} · 反转候选 ${meta.opportunity_patterns.base_rebound || 0}` : riskMode ? `首次回调 ${viewMeta.patterns?.["趋势首次回调"] || 0} · 缺口 ${viewMeta.patterns?.["低位缺口守稳"] || 0}` : freshMode ? `阴跌 ${viewMeta.patterns?.["阴跌反转"] || 0} · 深坑 ${viewMeta.patterns?.["深坑反转"] || 0}` : dualMode ? `趋势回调 ${viewMeta.patterns?.['趋势回调'] || 0} · 修复 ${viewMeta.patterns?.[mtfMode ? '止跌修复' : '阴跌/砸坑反弹'] || 0}` : earlyMode ? `2阳 ${viewMeta.states['启动第2阳'] || 0} · 3阳 ${viewMeta.states['启动第3阳'] || 0} · 4阳 ${viewMeta.states['启动第4阳'] || 0}` : `突破 ${viewMeta.states['突破候选'] || 0} · 回踩 ${viewMeta.states['回踩候选'] || 0}`}</p></div>
+        <div><span>{releaseMode ? '盘后观察' : meta?.parent_context_version ? '日K母趋势背景 · 60F反转 / 回调再起 · 盘后观察' : mtfMode ? riskMode ? '60F结构机会观察' : freshMode ? '60F早期反转观察' : '60F趋势就绪' : earlyMode ? '首阳观察' : '趋势观察'}</span><strong>{releaseMode ? meta.opportunity_watch : mtfMode ? (riskMode ? meta.opportunity_watch : freshMode ? meta.reversal_watch : meta.trend_ready) || 0 : viewMeta.states[earlyMode ? '首阳观察' : '趋势观察'] || 0}<small>只</small></strong><p>{releaseMode ? '先看60F量价，再结合30F、行业和大盘筛选' : meta.parent_context_version ? '区分上涨回调再起与下跌/整理中的反转候选' : mtfMode ? '仍须日K转强确认，不直接买入' : meta.config.track_swing_context ? `回调再起 ${viewMeta.states['回调再起观察'] || 0} 只见“再起”` : earlyMode ? '启动待确认，不预判后续连阳' : '保留趋势，等待确认'}</p></div>
         <div><span>{mtfMode ? '日K' : '60F'}策略截止 · 上海时间</span><strong className="trend-date">{dateLabel(viewAsOf)}</strong><p>行情最新 {dateLabel(viewMeta.data_latest)}</p></div>
       </div>
       {(stale || viewMeta.data_latest.slice(0, 10) !== viewAsOf.slice(0, 10)) && <div className="trend-notice">{stale ? '当前为历史快照。' : ''} 复权因子截至 {meta.factor_latest}，策略只使用已完整验证的数据。刷新读取已发布结果；全池计算由离线任务完成。</div>}
@@ -168,13 +171,13 @@ export default function StockDashboard({ user }) {
           {freshMode && <p className="trend-list-note">{meta.parent_context_version ? '先看日K母趋势，再看60F局部触发；观察标记不等于入场确认。' : riskMode ? '底部反转与趋势回调分别观察；以结构失效距离衡量风险，首次与后续回调保留细分。' : '观察阴跌 / 深坑后的早期反转；观察标记不代表已经确认底部。'}</p>}
           {(dualMode || freshMode || riskMode) && <select aria-label="机会类型" value={pattern} onChange={e=>setPattern(e.target.value)}><option value="">趋势回调 / 底部反转 · 全部</option><option value="trend_pullback">↑ 趋势回调（含首次与后续）</option><option value="base_rebound">■ 底部反转（含阴跌 / 深坑修复）</option></select>}
           <div className="trend-tabs">{[['candidate', (riskMode || meta.parent_context_version) ? '机会' : freshMode ? '反转' : '候选'], ...(freshMode ? [['entry', '入场']] : []), ...(earlyMode ? [['first', '首阳']] : []), ...(meta.config.track_swing_context ? [['resume', '再起']] : []), ['observe', '观察'], ['star', '自选'], ['all', '全部']].map(([key, label]) => <button key={key} className={mode === key ? 'active' : ''} onClick={() => setMode(key)}>{label}{key === 'star' ? ` ${stars.length}` : ''}</button>)}</div>
-          <div className="trend-list-heading"><span><ScreenVersionBadge version={snapshot.version} />　{rows.length} 只股票 · ≥{MIN_DISPLAY_SCORE}分</span><select aria-label="排序" value={sort} onChange={(e) => setSort(e.target.value)}><option value="score">{releaseMode ? "候选优先级" : "质量分排序"}</option><option value="efficiency">{freshMode ? "反转起点新近排序" : "趋势效率排序"}</option><option value="risk">风险距离排序</option></select><button onClick={exportCsv} title="导出当前筛选" aria-label="导出当前筛选">↓</button></div>
+          <div className="trend-list-heading"><span><ScreenVersionBadge version={snapshot.version} />　{rows.length} 只股票 · {meta.config.selection_mode === 'resonance' ? `＞${meta.tracking_min_score}` : `≥${MIN_DISPLAY_SCORE}`}分</span><select aria-label="排序" value={sort} onChange={(e) => setSort(e.target.value)}><option value="score">{releaseMode ? "候选优先级" : "质量分排序"}</option><option value="efficiency">{freshMode ? "反转起点新近排序" : "趋势效率排序"}</option><option value="risk">风险距离排序</option></select><button onClick={exportCsv} title="导出当前筛选" aria-label="导出当前筛选">↓</button></div>
           <div className="trend-stock-list">
-            {rows.slice(0, 250).map((r) => <div className={`trend-stock-row ${code === r.ts_code ? 'selected' : ''}`} key={r.ts_code}>
+            {rows.slice(0, visibleCount).map((r) => <div className={`trend-stock-row ${code === r.ts_code ? 'selected' : ''}`} key={r.ts_code}>
               <button className="trend-star" aria-label={`${stars.includes(r.ts_code) ? '移出' : '加入'}自选 ${r.name}`} onClick={() => toggleStar(r.ts_code)}>{stars.includes(r.ts_code) ? '★' : '☆'}</button>
-              <button className="trend-stock-select" onClick={() => setCode(r.ts_code)}><span><span className="stock-name-line"><b>{r.name}</b><IndustryLabel code={r.ts_code} industries={industries} /></span><small>{r.ts_code} · {r.board || "未分类"}</small><OpportunityBadge value={r} /></span><span><b className={r.eligible ? 'trend-gold' : ''}>{r.score.toFixed(1)}</b><small className={r.eligible ? 'trend-gold' : ''}>{r.state}</small></span></button>
+              <button className="trend-stock-select" onClick={() => setCode(r.ts_code)}><span><span className="stock-name-line"><b>{r.name}</b><IndustryLabel code={r.ts_code} industries={industries} /></span><small>{r.ts_code} · {r.board || "未分类"}</small><OpportunityBadge value={r} /></span><span><b className={r.eligible ? 'trend-gold' : ''}>{r.score.toFixed(2)}</b><small className={r.eligible ? 'trend-gold' : ''}>{r.state}</small></span></button>
             </div>)}
-            {rows.length > 250 && <p className="trend-list-note">显示前 250 只，请搜索或切换指数缩小范围；导出包含全部筛选结果。</p>}
+            {rows.length > visibleCount && <button className="btn ghost" onClick={() => setVisibleCount(n => n + 250)}>继续显示（已显示 {visibleCount} / {rows.length}）</button>}
             {!rows.length && <div className="trend-empty">{mode === 'star' ? '暂无自选，点击股票旁的 ☆ 添加。' : '当前条件下没有股票。可切换“全部”查看过滤原因。'}</div>}
           </div>
         </aside>
@@ -213,14 +216,14 @@ export default function StockDashboard({ user }) {
           </> : <div className="trend-placeholder">从左侧选择一只股票，查看趋势与筛选依据。</div>}
         </div>
       </section>
-      <section className="trend-method"><button aria-expanded={rulesOpen} onClick={() => setRulesOpen(!rulesOpen)}><span>策略说明 <small>{snapshot.version} · 视频理念 → 可解释规则</small></span><span>{rulesOpen ? '−' : '+'}</span></button>{rulesOpen && <div>
+      <section className="trend-method"><button aria-expanded={rulesOpen} onClick={() => setRulesOpen(!rulesOpen)}><span>策略说明 <small>{snapshot.version} · 视频理念 → 可解释规则</small></span><span>{rulesOpen ? '−' : '+'}</span></button>{rulesOpen && <div>{releaseMode ? <p>{meta.method}</p> : <>
         <p>{riskMode ? '保留低位阴跌/深坑反转，也识别已有升势的受控回调（首次与后续分别标注）。未补的向上缺口可作为独立转强结构，不能因实体较小一律排除。缺口与常规阳线使用各自结构止损，仍受流动性、过度偏离和风险距离约束。日K收盘确认，下一交易日开盘尝试成交；不能用全天守住缺口的信息倒推当日开盘买入。' : freshMode ? '先找60F阴跌或深坑的低位背景，再追踪首根有实体、收复和量能支持的阳线。起点后最多12根60F、前4根推进阳线、较起点涨幅不超过3ATR且距M21不超过2ATR；局部回调不重置起点。早期观察不等于买入，日K仍须转强、流动性与风险距离通过。低位不保证更低风险。' : mtfMode ? '60F用M8/M13/M21识别向上趋势或开始止跌修复；日K须有受控回调或阴跌盘整背景，再出现有实体、收复和量能支持的转强阳线。日K收盘确认后，下一交易日开盘尝试买入；不把每根60F转强当作交易，也不把“机构线”视作真实资金流证据。' : dualMode ? '只抓两类：①原升势未破的受控回调，止跌后重新推进；②横盘阴跌后的结构修复，或先有平台、下破砸坑后重新收回原支撑。第二类不要求日线多头，也不将反弹直接称为长期反转。首个有效转强信号观察，第2—4根推进确认。' : earlyMode ? meta.config.require_precursor ? '日线过滤大方向 → 前面先守住低点，并有低点抬高、波动收敛、抛压减弱、底部盘整中的至少两项证据 → 突破短期阻力的有效转强阳线进入观察 → 第2—4根推进确认。首阳指第一个有效结构信号，不保证是最低点后的第一根阳线。' : '日线过滤大方向 → 回调或盘整后的首阳观察 → 第2—4根推进阳线确认 → 同周期结构与ATR控制风险。短暂整理不重置计数，超过早期窗口不再作为新启动推荐。' : '日线确认大方向 → 60F确认主趋势 → ER与ADX过滤杂乱走势 → 放量突破或回踩转强 → 用同周期ATR与结构低点设置参考风险边界。'}</p>
         {freshMode && meta.config.reversal_cycle_reset && <p>旧反转起点不会永久挡住新周期：相隔至少64根60F，且此前16根至少75%收在M21下方、M21持续下降及回撤充分，再满足新的低位首阳条件，才开始新的反转观察。短暂回调不能重置起点。</p>}
         {meta.config.track_swing_context && <p>先识别前次起势背景，再判断本轮转强。局部回调或机会类型切换不会抹掉前次起势；结构仍在时标为“回调再起”，移入观察列表。灰色“起势背景”只说明价格结构，不代表当时满足买入条件；第2—4阳统计本轮推进。</p>}
         <p>视频原例为期货。当前实现是面向A股做多的研究策略，未将“主力资金推动”当作可直接观测的事实；流畅度仅用价格路径效率和趋势强度近似。</p>
         <p>{mtfMode ? '只使用当天15:00已完成的完整60F背景与原生日K。' : '60F与原生日K分别计算，只使用已收盘数据；'}15F/30F精细择时尚未接入。参数是研究假设，仍需新样本验证；{freshMode ? '股票池为采集时的非ST上市名单，不能作为历史全市场或历史ST状态回放。' : '成分股为已保存的日期快照，不是完整历史成员序列。'}A股实际执行需考虑T+1、涨跌停、滑点及交易费用。</p>
         <p>当前参数：{mtfMode ? `M${meta.config.fast}/M${meta.config.mid}/M${meta.config.slow}简单均线，日K阳线实体≥${meta.config.daily_body_atr}ATR，初始止损至少${meta.config.stop_atr}ATR，同股冷却${meta.config.cooldown_days}个交易日` : `EMA ${meta.config.fast}/${meta.config.slow}，${earlyMode ? `首阳实体≥${meta.config.startup_body_atr}ATR、量比≥${meta.config.startup_volume_ratio}，本段效率≥${meta.config.startup_min_efficiency}` : `ER≥${meta.config.min_efficiency}，ADX≥${meta.config.min_adx}`}`}，偏离≤{meta.config.max_extension_atr}ATR，风险距离≤{meta.config.max_risk_pct}%。本周期已记录 {viewMeta.states['数据待补'] || 0} 只数据待补。</p>
-      </div>}</section>
+      </>}</div>}</section>
     </>}
     </>}
   </div>

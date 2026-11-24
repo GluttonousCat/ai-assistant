@@ -139,9 +139,9 @@ def test_chart_does_not_interpolate_missing_today_factor(monkeypatch):
 
 def test_new_watch_is_first_verified_qualification_of_an_existing_structure():
     origin = {"origin": "2026-11-16T11:30:00"}
-    rows = [{"ts_code": code, "score": 72., "trend60": origin} for code in "ABCD"]
+    rows = [{"ts_code": code, "score": 77.51, "trend60": origin} for code in "ABCD"]
     yesterday = {"as_of": "2026-11-16 15:00:00", "data": [
-        {**rows[0], "score": 71.9}, rows[1]
+        {**rows[0], "score": 77.5}, rows[1]
     ]}
     earlier = {"as_of": "2026-11-17 10:30:00", "data": [rows[0]],
                "scan_status": {"B": "data_missing", "C": "filtered", "D": "data_missing"}}
@@ -153,8 +153,8 @@ def test_new_watch_is_first_verified_qualification_of_an_existing_structure():
 
 
 def test_watch_time_is_separate_from_origin_and_uses_no_later_round():
-    row = {"ts_code": "A", "score": 72., "trend60": {"origin": "2026-11-17T10:30:00"}}
-    earlier = {"as_of": "2026-11-17 10:30:00", "data": [{**row, "score": 71.9}]}
+    row = {"ts_code": "A", "score": 77.51, "trend60": {"origin": "2026-11-17T10:30:00"}}
+    earlier = {"as_of": "2026-11-17 10:30:00", "data": [{**row, "score": 77.5}]}
     later = {"as_of": "2026-11-17 14:00:00", "data": [row]}
     intraday.mark_watch_entries([row], [earlier, later], "2026-11-17 11:30:00")
     assert row["new_today"] and row["watch_since"] == "2026-11-17 11:30:00"

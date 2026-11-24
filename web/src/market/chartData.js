@@ -30,20 +30,22 @@ export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabe
         time: r.time, position: 'aboveBar', shape: 'arrowDown', color: '#dfb671', text: referenceLabel,
       }))
     case 'v4':
+    case 'resonance':
     case 'dual_volume': {
+      const version = mode === 'resonance' ? 'v1.1' : 'v1.0'
       if (timeframe !== '60F') return []
-      const pinned = signalMarkers(rows).map((marker) => ({ ...marker, text: `v1.0 · ${marker.text}` }))
+      const pinned = signalMarkers(rows).map((marker) => ({ ...marker, text: `${version} · ${marker.text}` }))
       const replay = rows.filter((row) => row.replay_watch).map((row) => ({
         time: row.time, position: 'belowBar', shape: 'circle', color: '#a4b7bf', text: `复盘 · ${row.replay_watch}`,
       }))
       const marked = new Set()
-      const formal = rows.flatMap((row) => (row.screen_marks || []).map(({ stage, family, replay: historical }) => {
+      const formal = rows.flatMap((row) => (row.screen_marks || []).map(({ stage, family, version: source = version, replay: historical }) => {
         marked.add(row.time)
         const buy = stage === '回测买入', sell = stage === '回测卖出', entry = stage === '入场候选'
         return { time: row.time, position: buy || entry ? 'belowBar' : 'aboveBar',
           shape: sell ? 'arrowDown' : buy ? 'arrowUp' : entry ? 'square' : 'circle',
           color: sell ? '#ed9d88' : buy || entry ? '#68bea2' : opportunityFor(family).color,
-          text: `${historical ? 'v1.0复盘' : buy || sell ? '全池' : 'v1.0已发布'} · ${opportunityFor(family).label} · ${stage}` }
+          text: `${historical ? source + "复盘" : buy || sell ? source + "全池" : source + "已发布"} · ${opportunityFor(family).label} · ${stage}` }
       }))
       const tracked = rows.filter((r) => r.tracking_signal).map((r) => ({
         time: r.time, position: 'aboveBar', shape: 'circle', color: '#dfb671', text: referenceLabel,
@@ -112,4 +114,4 @@ export function restoreView(rows, view) {
   return { from: view.range.from + offset, to: view.range.to + offset }
 }
 
-export const isReleaseMode = (mode) => mode === 'dual_volume' || mode === 'v4'
+export const isReleaseMode = (mode) => mode === 'resonance' || mode === 'dual_volume' || mode === 'v4'

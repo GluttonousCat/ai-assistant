@@ -3,7 +3,8 @@ import csv
 from html import escape
 from io import StringIO
 
-from skills.trend import MIN_CANDIDATE_SCORE
+from skills.trend import RESONANCE_MIN_SCORE, MIN_CANDIDATE_SCORE
+from skills.trend.digest import score_threshold
 from skills.trend.intraday_mail_view import board, ranked_section, section
 from skills.trend.midday_charts import intraday_candidates
 from skills.trend.screen_version import screen_version_label
@@ -85,7 +86,7 @@ def _timed_events(row, clock):
     return notes
 
 
-def render(report, *, minimum=MIN_CANDIDATE_SCORE, previous=(), charts=None, previous_issue=""):
+def render(report, *, previous_minimum=MIN_CANDIDATE_SCORE, previous=(), charts=None, previous_issue=""):
     rows = {r["ts_code"]: r for r in report_followup(report)}
     opening = {r["ts_code"]: r for r in report.get("opening_follow_up", []) if r["events"] or r.get("retired_at")}
     tracked = []
@@ -98,7 +99,7 @@ def render(report, *, minimum=MIN_CANDIDATE_SCORE, previous=(), charts=None, pre
         else:
             current = {**prior, "state": "11:30 待核验", "scan_verified": False, "close": None, "change_pct": None}
         tracked.append({**current, "events": list(dict.fromkeys(events))})
-    current = intraday_candidates(report, minimum)
+    current = intraday_candidates(report, RESONANCE_MIN_SCORE)
     observations = [r for r in current if r.get("new_today")]
     charts = charts or {}
     retired = [row for row in tracked if row.get("retired_at")]
@@ -127,12 +128,14 @@ def render(report, *, minimum=MIN_CANDIDATE_SCORE, previous=(), charts=None, pre
 
     locations = {}
     by_code = {r["ts_code"]: r for r in tracked}
+    prior_threshold = score_threshold(report.get("config", {}), previous_minimum)
+    scale_now = report.get("score_scale", 80)
     lists = (
-        ("盘中新观察", f"今日新达标 {len(observations)} 只 · 盘中评分 ≥ {minimum:g}/80 · 待盘后复核",
-         "new", observations, 80),
+        ("盘中新观察", f"今日新达标 {len(observations)} 只 · 盘中评分 ＞ {RESONANCE_MIN_SCORE:g}/{scale_now} · 待盘后复核",
+         "new", observations, scale_now),
         ("盘中高分候选", f"11:30 达标 {len(current)} 只，含今日新增及延续观察 · 按盘中分降序",
-         "intraday", current, 80),
-        ("前收盘高分候选", previous_issue or f"{report['daily_as_of'][:10]} 正式名单 · 评分 ≥ {minimum:g}/100 · 走势截至今日 11:30",
+         "intraday", current, scale_now),
+        ("前收盘高分候选", previous_issue or f"{report['daily_as_of'][:10]} 正式名单 · 评分 {prior_threshold}/100 · 走势截至今日 11:30",
          "previous", previous, 100),
     )
     blocks, paragraphs = [], [headline, new_lead, cutoff]
@@ -165,7 +168,7 @@ def render(report, *, minimum=MIN_CANDIDATE_SCORE, previous=(), charts=None, pre
     text = "\n\n".join([*paragraphs, footnote])
     csv_file = StringIO(newline="")
     writer = csv.writer(csv_file)
-    writer.writerow(["分组", "代码", "名称", "信号状态", "备注", "上次入选", "原状态", "11:30扫描核验", "本轮达标", "盘中评分/80",
+    writer.writerow(["分组", "代码", "名称", "信号状态", "备注", "上次入选", "原状态", "11:30扫描核验", "本轮达标", f"盘中评分/{scale_now}",
                      "11:30收盘价", "较昨收涨跌幅(%)", "历史参考位", "本期变化", "前收盘评分/100", "评分日期", "入选策略"])
     for group, rows in (("早盘移出", retired), ("历史跟踪", sorted(active, key=lambda r: (not r["events"], _priority(r)))),
                         ("盘中新观察", observations)):
@@ -184,22 +187,22 @@ def render(report, *, minimum=MIN_CANDIDATE_SCORE, previous=(), charts=None, pre
                       version if new else screen_version_label(row.get("source_version"))]
             writer.writerow([f"'{value}" if isinstance(value, str) and value.startswith(("=", "+", "-", "@")) else value
                              for value in fields])
-    for title, members, scale in (("盘中延续观察", [r for r in current if not r.get("new_today")], 80),
-                                  ("前收盘候选", previous, 100)):
+    for title, members, intraday in (("盘中延续观察", [r for r in current if not r.get("new_today")], True),
+                                  ("前收盘候选", previous, False)):
         for row in members:
             code = row["ts_code"]
             follow = by_code.get(code, {})
             bars = charts.get(code, {}).get("bars") or []
-            close = (row.get("metrics") or {}).get("close") if scale == 80 else follow.get("close")
+            close = (row.get("metrics") or {}).get("close") if intraday else follow.get("close")
             if bars and str(bars[-1]["bar_end"]).replace("T", " ")[:19] == report["as_of"]:
                 close = bars[-1]["close"]
             fields = [title, code, row["name"], row.get("state", ""), row.get("reason", ""),
                       follow.get("last_seen"), follow.get("previous_state"),
-                      "已核验" if scale == 80 or follow.get("scan_verified") else "待核验",
-                      row.get("watch_since"), row["score"] if scale == 80 else "",
+                      "已核验" if intraday or follow.get("scan_verified") else "待核验",
+                      row.get("watch_since"), row["score"] if intraday else "",
                       close, follow.get("change_pct"),
                       follow.get("support"), "；".join(follow.get("events", [])),
-                      row["score"] if scale == 100 else "", (report["daily_as_of"] if scale == 100 else report["as_of"])[:10],
-                      screen_version_label(row.get("source_version")) if scale == 100 else version]
+                      row["score"] if not intraday else "", (report["daily_as_of"] if not intraday else report["as_of"])[:10],
+                      screen_version_label(row.get("source_version")) if not intraday else version]
             writer.writerow([f"'{v}" if isinstance(v, str) and v.startswith(("=", "+", "-", "@")) else v for v in fields])
     return html, text, csv_file.getvalue(), {"tracked": len(tracked), "changes": len(changes), "new": len(observations)}

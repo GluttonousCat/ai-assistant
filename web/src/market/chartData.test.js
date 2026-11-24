@@ -144,3 +144,15 @@ test('official watch, entry and fills coexist on one hourly candle', () => {
     ['circle', 'square', 'arrowUp', 'arrowDown', 'circle'])
   assert.deepEqual(chartMarkers([row], 'dual_volume', '1D'), [])
 })
+
+
+test('resonance charts preserve the source of earlier observations and simulated fills', () => {
+  const rows = [{ time: 1, screen_marks: [
+    { stage: '形态观察', family: 'base_rebound', version: 'v1.0', replay: true },
+    { stage: '回测买入', family: 'base_rebound', version: 'v1.0' },
+    { stage: '入场候选', family: 'trend_pullback', version: 'v1.1' },
+  ] }]
+  assert.deepEqual(chartMarkers(rows, 'resonance', '60F').map(m => m.text), [
+    'v1.0复盘 · 底部反转 · 形态观察', 'v1.0全池 · 底部反转 · 回测买入', 'v1.1已发布 · 趋势回调 · 入场候选',
+  ])
+})

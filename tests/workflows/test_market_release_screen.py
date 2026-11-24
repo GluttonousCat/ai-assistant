@@ -1,19 +1,26 @@
 from dataclasses import replace
-from types import SimpleNamespace
+from skills.quant.prepare import MarketSeries
 
 import numpy as np
 import pandas as pd
 
 from skills.quant.adaptive_policy import fixed_policy
-from skills.quant.v4_opportunity_mix import Mix
 from skills.trend.digest import select_stocks
 from skills.trend.release_screen import chart, chart_config
 from workflows.market import release_screen
 from workflows.quant.inputs.v4_context import V4Context
 
 
-def test_release_selects_the_frozen_dual_setup_in_round_robin_order():
-    assert release_screen.MIXES[3] == Mix(("sector", "gap", "peer", "steps"), "trend_bids")
+def test_resonance_keeps_every_qualifying_stock_without_a_daily_quota():
+    stamp = pd.Timestamp("2026-11-23 15:00")
+    ev = dict(native_30f=True, closing_risk_pct=2, close_location=.9, effort_60f=1.25)
+    signal = dict(i=0, preferred=True, evidence=ev)
+    stocks = [MarketSeries(str(i), "样本", stamp, pd.DatetimeIndex([stamp]), {}, [signal]) for i in range(8)]
+    context = {s.code: dict(breadth=.75, board_advance=.8, index_change_pct=.2) for s in stocks}
+    result = release_screen.selected_signals(stocks, stamp.normalize(), context)
+    assert len(result) == len(stocks)
+    assert {s.signals[0]["score"] for s in result} == {87.85}
+    assert all(s.signals[0] == signal for s in stocks)
 
 
 def test_switching_after_first_bar_does_not_backdate_its_strategy(monkeypatch):
@@ -37,7 +44,8 @@ def test_switching_after_first_bar_does_not_backdate_its_strategy(monkeypatch):
 def test_release_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
     day = pd.Timestamp("2026-11-20")
     clock = pd.DatetimeIndex([day + pd.Timedelta(hours=15)])
-    stock = SimpleNamespace(
+    stock = MarketSeries(
+        name="样本", observed_at=day,
         code="600001.SH",
         times=clock,
         signals=[
@@ -48,7 +56,7 @@ def test_release_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
                 family="trend_pullback",
                 stop=18.0,
                 score=-1.2,
-                evidence={"opportunity_lane": "steps"},
+                evidence=dict(staircase=True, closing_risk_pct=2, close_location=.85, effort_60f=1.3),
             )
         ],
         data={"adjusted_close": np.array([19.0]), "scale": np.array([2.0])},
@@ -67,8 +75,9 @@ def test_release_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
     monkeypatch.setattr(release_screen, "inputs", lambda *args: ([stock], {}, ctx))
     monkeypatch.setattr(
         release_screen,
-        "MixAccount",
-        lambda *args: SimpleNamespace(signals=lambda mix: [stock]),
+        "market_context",
+        lambda *args: ({stock.code: dict(breadth=.8, board_advance=.7, index_change_pct=.1,
+                                         benchmark="000001.SH", sector="制造", peers=10)}, {}),
     )
     monkeypatch.setattr(release_screen, "declare_limits", lambda stocks, *args: stocks)
     _, meta, rows = release_screen.scan(day.date())

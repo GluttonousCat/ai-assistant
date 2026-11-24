@@ -4,6 +4,10 @@ from storage.repositories import trend as repository
 from tools.market.queries import validate_intraday_request
 
 
+def hourly_returns(codes, cutoff, previous, prior_bar):
+    return repository.hourly_returns(codes, cutoff, previous, prior_bar)
+
+
 def scan_inputs(codes, start, end):
     return repository.inputs(codes, start, end)
 

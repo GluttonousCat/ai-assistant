@@ -70,6 +70,24 @@ def universe(as_of: str, listed=False) -> list[dict]:
         ).to_dict(orient="records")
 
 
+def hourly_returns(codes, cutoff, previous, prior_bar):
+    with PgClient(read_only=True) as pg:
+        rows = pg.fetch_all("""
+            SELECT b.ts_code, (100 * (b.close * f.adj_factor / (d.close * p.adj_factor) - 1))::float AS day_pct,
+                   (100 * (b.close * f.adj_factor / (h.close * hf.adj_factor) - 1))::float AS hour_pct
+            FROM stock.intraday_bar b JOIN stock.daily d ON d.ts_code=b.ts_code AND d.trade_date=%s
+            JOIN stock.adj_factor p ON p.ts_code=d.ts_code AND p.trade_date=d.trade_date
+            JOIN stock.adj_factor f ON f.ts_code=b.ts_code AND f.trade_date=b.bar_end::date
+            JOIN stock.intraday_bar h ON h.ts_code=b.ts_code AND h.bar_end=%s AND h.interval_minutes=60
+                AND h.source=b.source AND h.adjustment=b.adjustment AND h.close>0 AND h.volume>0
+            JOIN stock.adj_factor hf ON hf.ts_code=h.ts_code AND hf.trade_date=h.bar_end::date AND hf.adj_factor>0
+            WHERE b.ts_code=ANY(%s) AND b.bar_end=%s AND b.interval_minutes=60
+              AND b.source='akshare-sina' AND b.adjustment='none' AND b.volume>0
+              AND b.close>0 AND d.close>0 AND f.adj_factor>0 AND p.adj_factor>0
+        """, (previous, prior_bar, codes, cutoff))
+    return {r["ts_code"]: (r["day_pct"], r["hour_pct"]) for r in rows}
+
+
 def inputs(codes: list[str], start: str, end: str):
     with PgClient(read_only=True) as pg:
         return pg.fetch_df_stream(
@@ -168,16 +186,33 @@ def latest_snapshot(run_id: str | None = None, include_rows: bool = True, *,
 def published_chart_events(run_id, code):
     with PgClient(read_only=True) as pg:
         return pg.fetch_all("""
-            SELECT DISTINCT signal.payload#>>'{trend60,origin}' AS origin,
-                   signal.payload->>'bar_end' AS at, signal.payload->>'pattern' AS family,
-                   signal.payload->'eligible' = 'true'::jsonb AS entry
-            FROM stock.trend_scan anchor
-            JOIN stock.trend_scan scan ON scan.version = anchor.version
-                AND scan.as_of <= anchor.as_of AND scan.created_at <= anchor.created_at
-            JOIN stock.trend_signal signal ON signal.run_id = scan.run_id AND signal.ts_code = %s
-            WHERE anchor.run_id = %s AND signal.payload->'setup_watch' = 'true'::jsonb
-              AND signal.payload#>>'{trend60,origin}' IS NOT NULL
-        """, (code, run_id))
+            WITH anchor AS (
+                SELECT as_of,created_at,version FROM stock.trend_scan WHERE run_id=%s
+            ), snapshots AS (
+                SELECT scan.run_id,scan.version,scan.as_of,scan.created_at,signal.payload
+                FROM anchor JOIN stock.trend_scan scan ON scan.as_of <= anchor.as_of
+                    AND scan.created_at <= anchor.created_at
+                    AND (scan.version=anchor.version OR (anchor.version='60f-resonance-v1.1'
+                         AND scan.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1')))
+                JOIN stock.trend_signal signal ON signal.run_id=scan.run_id AND signal.ts_code=%s
+            ), baseline AS (
+                SELECT s.* FROM snapshots s, anchor
+                WHERE anchor.version='60f-resonance-v1.1' AND s.version<>anchor.version
+                ORDER BY as_of DESC,created_at DESC,run_id DESC LIMIT 1
+            ), events AS (
+                SELECT version,payload#>>'{trend60,origin}' AS origin,payload->>'bar_end' AS at,
+                       payload->>'pattern' AS family,payload->'eligible'='true'::jsonb AS entry,false AS replay
+                FROM snapshots WHERE payload->'setup_watch'='true'::jsonb
+                UNION ALL
+                SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,false
+                FROM snapshots CROSS JOIN LATERAL jsonb_array_elements(payload->'screen_events') e
+                WHERE version='60f-resonance-v1.1'
+                UNION ALL
+                SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,true
+                FROM baseline CROSS JOIN LATERAL jsonb_array_elements(payload->'screen_events') e
+            )
+            SELECT DISTINCT * FROM events WHERE origin IS NOT NULL
+        """, (run_id, code))
 
 
 def _public_run(run):
