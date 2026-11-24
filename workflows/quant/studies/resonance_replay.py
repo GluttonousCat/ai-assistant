@@ -59,7 +59,7 @@ def dated(frame, first, last, day):
 
 
 def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocation=None, hourly_rotation=False,
-           flat_probe=False, entry_min_score=RESONANCE_MIN_SCORE):
+           flat_probe=False, entry_min_score=RESONANCE_MIN_SCORE, inspect_screen=None):
     dates = ctx.clock.normalize()
     market_returns = returns_panel(panel, spec, dates, leadership=leadership)
     names = pd.read_csv(ref / "names.csv.gz", dtype=str)
@@ -103,6 +103,7 @@ def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocatio
             policies[day] = replace(policies[day], risk_multiplier=0.0, allow_add=False)
         best = {}
         setups = defaultdict(list)
+        stats = None
         for code, sig in events[stamp]:
             rated = rated_signal(sig, sector.get(code), minimum=entry_min_score)
             if leadership and rated:
@@ -116,6 +117,9 @@ def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocatio
             best = allocation(groups, stats, day in ctx.prior_entries, flat_probe=flat_probe)
             if compare_allocation is not None:
                 compare_allocation(day, groups, stats, best)
+        if inspect_screen is not None:
+            inspect_screen(day, events[stamp], eligible, moves, industries, sector, audit,
+                           setups, stats, day in ctx.prior_entries, best)
         for code, signal in best.items():
             selected[code].append(signal)
         counts.append(dict(date=str(day.date()), universe=len(eligible), measured=audit["observed_returns"],
