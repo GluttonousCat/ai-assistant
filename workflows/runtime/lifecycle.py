@@ -13,6 +13,7 @@ from core.logger import get_logger
 from workflows.market.daily_scheduler import get_scheduler
 from workflows.market.digest_scheduler import get_digest_scheduler, get_midday_scheduler
 from workflows.market.intraday_scheduler import get_intraday_scheduler
+from workflows.market.limit_board_scheduler import get_limit_board_scheduler
 from workflows.reports.morning_scheduler import get_report_digest_scheduler
 from workflows.runtime.operations import BackendOperations
 
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI):
         schedulers = (
             (get_scheduler, "日线增量同步", config.get("schedule.enabled", True)),
             (get_intraday_scheduler, "盘中60F", True),
+            (get_limit_board_scheduler, "涨停看板", True),
             (get_digest_scheduler, "趋势邮件", True),
             (get_midday_scheduler, "午间60F邮件", True),
             (get_report_digest_scheduler, "研报观点早报", True),

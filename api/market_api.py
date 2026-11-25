@@ -8,6 +8,7 @@ from uuid import UUID
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from core.logger import get_logger
+from tools.market.limit_snapshots import limit_dashboard
 from tools.market.queries import query_intraday, stock_industries
 from skills.trend.screen_version import is_release_config
 from skills.trend.service import dashboard, freshness
@@ -30,6 +31,14 @@ def _validate_stock_code(code: str):
 async def market_industries():
     """Current SW level-2 display metadata; not historical signal inputs."""
     return await asyncio.to_thread(stock_industries)
+
+
+@market_router.get("/limit-board")
+async def market_limit_board(trade_date: date | None = None):
+    try:
+        return await asyncio.to_thread(limit_dashboard, trade_date)
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from error
 
 
 @market_router.get("/intraday")

@@ -43,6 +43,7 @@ docs/
 | 查看后台采集进度、运行日志和Agent监控 | [frontend/monitor.md](frontend/monitor.md) |
 | 交易日17:00更新日K与看板、盘中四轮60F调度及重启补漏 | [ops/daily_sync.md](ops/daily_sync.md) |
 | 股票行情、独立盘中60F观察、5年日K、连续信号合轮/归档与T+1/3/5/10跟踪 | [frontend/stock_dashboard.md](frontend/stock_dashboard.md) |
+| 涨停、炸板、跌停、连板梯队与行业复盘 | [frontend/stock_dashboard.md](frontend/stock_dashboard.md) |
 | 正式60F量价策略 v1.2、沪深个股与行业广度、分市场回测和仓位退出 | [agents/quant_release.md](agents/quant_release.md) |
 | 策略创作工作台/可组合指标条件/自然语言规则/后台回测、主板60F策略、442/532分批及研究偏差 | [agents/quant_backtesting.md](agents/quant_backtesting.md) |
 | 改登录/注册逻辑 | [frontend/login.md](frontend/login.md) |

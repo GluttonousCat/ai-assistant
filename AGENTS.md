@@ -61,7 +61,7 @@ api/         路由+鉴权中间件(JWT) / agent_api(SSE) / chains_api / schema_
 web/src/     Login / Platform(侧边栏壳+角色门控) / AgentChat(智能对话,SSE) / ChainView(行业挖掘页)
              lib/http(JSON/SSE/下载共用鉴权与错误)·polling(串行刷新/取消/可见性)/hooks/useSession/components/FeatureBoundary；页面与走势图按需加载
              chat/resultData(纯图形数据)/ResultLineChart(绘图)，旧platformApi出口兼容
-             market/(StockDashboard+TrendChart+SignalTracking+IntradayWatch,股票行情#market含趋势筛选/信号跟踪/独立盘中观察；四轮自动更新/可拖拽60F与5年日K，按轮次隔离截止) /
+             market/(StockDashboard+TrendChart+SignalTracking+IntradayWatch+LimitBoard,股票行情#market含趋势筛选/信号跟踪/独立盘中观察/盘后涨停复盘；四轮自动更新/可拖拽60F与5年日K，按轮次隔离截止) /
              quant/(StrategyWorkspace规则工作台+QuantDashboard历史报告+EquityChart,策略与回测#quant) /
              Reports / UserAdmin / Monitor(后台任务/日志/Agent观测SSE, adminOnly); Markdownish 共享渲染器；
              opportunities.js/OpportunityBadge.jsx统一趋势回调（蓝↑）与底部反转（紫■）展示，不修改历史信号

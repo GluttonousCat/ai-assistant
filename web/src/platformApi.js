@@ -17,6 +17,7 @@ export const platformApi = {
     return request('GET', `/api/v1/market/dashboard${query}`, undefined, { signal })
   },
   marketIndustries: (options) => request('GET', '/api/v1/market/industries', undefined, options),
+  marketLimitBoard: (date, options) => request('GET', `/api/v1/market/limit-board${date ? `?${new URLSearchParams({ trade_date: date })}` : ''}`, undefined, options),
   marketFreshness: (options) => request('GET', '/api/v1/market/freshness', undefined, options),
   marketIntraday: (options = {}) => request('GET', '/api/v1/market/intraday', undefined, options),
   marketIntradayChart: (code, runId, timeframe = '60F', options = {}) => request('GET', `/api/v1/market/intraday/${encodeURIComponent(code)}?${new URLSearchParams({ run_id: runId, timeframe })}`, undefined, options),
