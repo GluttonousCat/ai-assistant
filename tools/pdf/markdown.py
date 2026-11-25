@@ -29,9 +29,12 @@ def to_markdown(path: str,
     try:
         import pymupdf4llm
 
-        result = pymupdf4llm.to_markdown(
-            doc=str(pdf_file), pages=page_list, margins=margins,
-            page_chunks=save_as_chunks, write_images=False)
+        from tools.pdf.text import FITZ_LOCK
+
+        with FITZ_LOCK:
+            result = pymupdf4llm.to_markdown(
+                doc=str(pdf_file), pages=page_list, margins=margins,
+                page_chunks=save_as_chunks, write_images=False)
         if result and (
             save_as_chunks or not min_text_length
             or isinstance(result, str) and len(result.strip()) >= min_text_length

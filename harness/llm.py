@@ -30,13 +30,17 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Iterator, List, Optional, Union
 
-from openai import OpenAI
+from openai import APIConnectionError, InternalServerError, OpenAI, RateLimitError
 
 from core.config import get_config
 from core.metrics import record as metrics_record
 from core.offpeak import check_model_window
 
 MessageList = List[Dict[str, Any]]
+
+# Provider faults that clear on their own.
+_TRANSIENT = (APIConnectionError, InternalServerError, RateLimitError)
+_TRANSIENT_RETRIES = 4
 
 
 class LLMClient:
@@ -97,14 +101,24 @@ class LLMClient:
         """create() with monitoring instrumentation: latency / success / tokens (core.metrics; exceptions swallowed so business flow is unaffected)."""
         t0 = time.time()
         merged = {**self._default_kwargs(), **create_kwargs}
-        client = self.client.with_options(max_retries=0) if check_model_window() else self.client
-        try:
-            response = client.chat.completions.create(
-                model=self.model, stream=stream, **merged)
-        except Exception as e:
-            metrics_record("llm", purpose=self.purpose, ok=False,
-                           ms=int((time.time() - t0) * 1000))
-            raise
+        # Background work keeps the SDK retries off so a call cannot outlive its window;
+        # a transient provider fault is retried below, every try gated by the window again.
+        background = check_model_window()
+        client = self.client.with_options(max_retries=0) if background else self.client
+        attempt = 0
+        while True:
+            try:
+                response = client.chat.completions.create(
+                    model=self.model, stream=stream, **merged)
+                break
+            except Exception as e:
+                if not (background and attempt < _TRANSIENT_RETRIES and isinstance(e, _TRANSIENT)):
+                    metrics_record("llm", purpose=self.purpose, ok=False,
+                                   ms=int((time.time() - t0) * 1000))
+                    raise
+                time.sleep(min(60, 5 * 2 ** attempt))
+                attempt += 1
+                check_model_window()
         usage = getattr(response, "usage", None)
         metrics_record("llm", purpose=self.purpose, ok=True,
                        ms=int((time.time() - t0) * 1000),

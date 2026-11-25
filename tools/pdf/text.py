@@ -9,6 +9,8 @@ from core.logger import get_logger
 
 logger = get_logger(__name__)
 _TABLE_LOCK = threading.Lock()
+# PyMuPDF is not thread-safe, so the off-peak worker pool takes turns on it.
+FITZ_LOCK = threading.RLock()
 
 
 def is_pdf_file(path: str) -> bool:
@@ -53,7 +55,7 @@ def extract_text_pages(path: str, *, layout: bool = False) -> list[str]:
     """Preserve physical page order, including pages without a text layer."""
     try:
         import fitz
-        with fitz.open(path) as doc:
+        with FITZ_LOCK, fitz.open(path) as doc:
             return [_layout_text(p) if layout else p.get_text() for p in doc]
     except ImportError:
         pass

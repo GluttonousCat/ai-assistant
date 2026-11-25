@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from core.config import get_config
 from core.observability import observed, task_progress
 from core.offpeak_queue import drain
 
@@ -54,6 +55,7 @@ def process_pending():
     from skills.report.ocr import process_ocr
     from skills.report.translate import translate_report
 
+    workers = int(get_config().get("offpeak_processing.workers", 1))
     completed = drain({
         "report_extract": _extract_report,
         "report_batch": _extract_batch,
@@ -64,6 +66,6 @@ def process_pending():
         "report_digest": generate,
         "report_upgrade": upgrade,
         "annual_repair": _annual_repair,
-    })
+    }, workers=workers, limit=16 * workers)
     task_progress("闲时任务批次结束", completed=completed)
     return completed

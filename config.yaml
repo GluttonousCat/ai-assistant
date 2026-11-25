@@ -43,6 +43,7 @@ zsxq:
   crawl_interval_max: 2.5
   download_long_sleep_min: 60
   download_long_sleep_max: 120
+  download_interval_sec: 180    # All-day downloader: seconds between two download attempts
 
 # Collection times in Asia/Shanghai.
 zsxq_schedule:
@@ -51,6 +52,7 @@ zsxq_schedule:
 
 offpeak_processing:
   enabled: true                # Background model work, 22:00–08:00 Asia/Shanghai
+  workers: 10                  # Units processed at the same time inside the window
 
 report_digest:
   enabled: true                # Daily at 07:30 Asia/Shanghai, including weekends

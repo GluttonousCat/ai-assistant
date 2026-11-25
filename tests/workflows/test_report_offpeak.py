@@ -1,10 +1,13 @@
+import asyncio
 from datetime import datetime, timezone
+import threading
+import time
 from unittest.mock import Mock
 
 import pytest
 
 from core import offpeak, offpeak_queue as queue
-from core.local_state import read_json
+from core.local_state import file_lock, read_json
 from workflows.reports import fetch, scheduler
 
 
@@ -118,3 +121,98 @@ def test_no_daytime_sdk_call_for_single_report_metadata(monkeypatch):
                 metadata.analyze_report_meta(42, pg=pg)
     assert not client.mock_calls
     pg.execute.assert_not_called()
+
+
+def test_drain_runs_units_in_parallel_only_when_asked(monkeypatch, tmp_path):
+    monkeypatch.setattr(queue, "queue_root", lambda: tmp_path)
+    monkeypatch.setattr(offpeak, "is_offpeak", lambda: True)
+    active, peak, guard = [0], [0], threading.Lock()
+
+    def handle(report_id):
+        with guard:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        time.sleep(0.05)
+        with guard:
+            active[0] -= 1
+
+    def submit(first):
+        for report_id in range(first, first + 6):
+            queue.enqueue("extract", report_id=report_id)
+
+    submit(0)
+    assert queue.drain({"extract": handle}) == 6 and peak[0] == 1
+    submit(6)
+    assert queue.drain({"extract": handle}, workers=4) == 6 and peak[0] > 1
+
+
+def test_all_day_download_prefers_a_due_retry_and_ingests_each_success(monkeypatch):
+    class Downloader:
+        def __init__(self, *args):
+            pass
+
+        def download_retry(self, limit):
+            return {"total": 1, "success": 1, "failed": 0}
+
+        def download_pending(self, max_files):
+            pytest.fail("a due retry comes before new files")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(fetch, "FileDownloader", Downloader)
+    monkeypatch.setattr(fetch, "get_config", lambda: Mock(zsxq_cookie="cookie"))
+    processed = Mock(return_value="ok")
+    monkeypatch.setattr(fetch, "_process_one_report", processed)
+    assert fetch.download_next("g") == {"total": 1, "success": 1, "failed": 0}
+    processed.assert_called_once_with("g")
+
+
+def test_all_day_download_falls_back_to_new_files_and_skips_ingest_after_a_failure(monkeypatch):
+    class Downloader:
+        def __init__(self, *args):
+            pass
+
+        def download_retry(self, limit):
+            return {"total": 0, "success": 0, "failed": 0}
+
+        def download_pending(self, max_files):
+            return {"total": 1, "success": 0, "failed": 1}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(fetch, "FileDownloader", Downloader)
+    monkeypatch.setattr(fetch, "get_config", lambda: Mock(zsxq_cookie="cookie"))
+    processed = Mock()
+    monkeypatch.setattr(fetch, "_process_one_report", processed)
+    assert fetch.download_next("g")["failed"] == 1
+    processed.assert_not_called()
+
+
+def test_all_day_downloader_never_downloads_beside_a_round(monkeypatch, tmp_path):
+    monkeypatch.setattr(scheduler, "queue_root", lambda: tmp_path)
+    monkeypatch.setattr(fetch, "download_next", lambda group: {"total": 1, "success": 1, "failed": 0})
+    service = scheduler.ZSXQDownloadScheduler()
+    assert service._download("g")["success"] == 1
+    with file_lock(tmp_path / "report-round.lock"):
+        assert service._download("g") == {"status": "busy"}
+
+
+def test_all_day_downloader_spaces_attempts_and_backs_off_after_failures(monkeypatch):
+    config = Mock(zsxq_group_id="g", get=lambda key, default=None: default)
+    monkeypatch.setattr(scheduler, "get_config", lambda: config)
+    outcomes = iter([{"total": 1, "failed": 1}, {"total": 1, "failed": 1},
+                     {"total": 1, "success": 1}, {"total": 0, "success": 0, "failed": 0}])
+    service = scheduler.ZSXQDownloadScheduler()
+    monkeypatch.setattr(service, "_download", lambda group: next(outcomes))
+    waits = []
+
+    async def wait(seconds):
+        waits.append(seconds)
+        if len(waits) == 4:
+            service._stop.set()
+
+    monkeypatch.setattr(service, "_wait", wait)
+    asyncio.run(service._loop())
+    assert [round(seconds) for seconds in waits] == [360, 720, 180, 60]

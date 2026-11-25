@@ -6,7 +6,7 @@ import base64
 from typing import List, Tuple
 
 from core.logger import get_logger
-from tools.pdf.text import has_body_text
+from tools.pdf.text import FITZ_LOCK, has_body_text
 
 logger = get_logger(__name__)
 
@@ -26,7 +26,7 @@ def is_image_pdf(path: str, max_pages_check: int = 3) -> bool:
     except ImportError:
         return False
     try:
-        with fitz.open(path) as doc:
+        with FITZ_LOCK, fitz.open(path) as doc:
             n = min(len(doc), max_pages_check)
             if n == 0:
                 return False
@@ -52,7 +52,7 @@ def render_pages_png(path: str, max_pages: int = 10,
         return []
     out: List[Tuple[int, str]] = []
     try:
-        with fitz.open(path) as doc:
+        with FITZ_LOCK, fitz.open(path) as doc:
             for i in range(min(len(doc), max_pages)):
                 pix = doc[i].get_pixmap(dpi=dpi)
                 b64 = base64.b64encode(pix.tobytes("png")).decode("ascii")

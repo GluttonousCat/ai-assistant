@@ -33,6 +33,23 @@ def _process_one_report(group_id: str) -> str:
     return "ok" if new_ids else "noop"
 
 
+def download_next(group_id: str) -> dict:
+    """Download one file for the all-day downloader: a due retry first, then the newest pending file."""
+    cookie = get_config().zsxq_cookie
+    if not cookie:
+        return {"error": "no cookie"}
+    dl = FileDownloader(cookie, str(group_id))
+    try:
+        stats = dl.download_retry(limit=1)
+        if not stats.get("total"):
+            stats = dl.download_pending(max_files=1)
+    finally:
+        dl.close()
+    if stats.get("success"):
+        logger.info(f"🔬 已处理下载 ({_process_one_report(group_id)})")
+    return stats
+
+
 @observed("reports_fetch", "研报抓取与逐篇入库")
 def run_once(
     group_id: str,

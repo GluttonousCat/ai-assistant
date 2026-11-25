@@ -88,6 +88,44 @@ class ZSXQScheduleScheduler(ScheduledTask):
         return await asyncio.to_thread(self._run_due, slot, force=True)
 
 
+class ZSXQDownloadScheduler(ScheduledTask):
+    """Downloads between the scheduled rounds, one file per interval all day."""
+
+    def __init__(self):
+        super().__init__("知识星球研报下载")
+        self.interval = int(get_config().get("zsxq.download_interval_sec", 180))
+        self.last_result = None
+
+    @property
+    def enabled(self):
+        return get_config().get("zsxq_schedule.enabled", True)
+
+    def _download(self, group):
+        from workflows.reports.fetch import download_next
+
+        # The scheduled round holds this lock while it runs; downloads never overlap.
+        with file_lock(queue_root() / "report-round.lock") as acquired:
+            return download_next(group) if acquired else {"status": "busy"}
+
+    async def _loop(self):
+        group = get_config().zsxq_group_id
+        logger.info("研报下载全天运行，相邻两次至少间隔 %s 秒", self.interval)
+        failures = 0
+        while not self._stop.is_set():
+            started = local_time()
+            try:
+                result = await asyncio.to_thread(self._download, str(group)) if group else {}
+            except Exception as error:
+                logger.exception("研报下载异常")
+                result = {"failed": 1}
+            self.last_result = result
+            failures = failures + 1 if result.get("failed") else 0
+            # An empty queue is rechecked every minute and costs no request. Each failure
+            # doubles the wait, so a dead cookie or a vanished file is never hammered.
+            wait = min(self.interval * 2 ** failures, 3600) if result.get("total") or failures else 60
+            await self._wait(max(1, wait - (local_time() - started).total_seconds()))
+
+
 class OffPeakScheduler(ScheduledTask):
     def __init__(self):
         super().__init__("闲时模型解析")
@@ -126,6 +164,11 @@ class OffPeakScheduler(ScheduledTask):
 @lru_cache(maxsize=1)
 def get_zsxq_scheduler():
     return ZSXQScheduleScheduler()
+
+
+@lru_cache(maxsize=1)
+def get_download_scheduler():
+    return ZSXQDownloadScheduler()
 
 
 @lru_cache(maxsize=1)

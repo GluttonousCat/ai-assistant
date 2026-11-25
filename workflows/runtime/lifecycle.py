@@ -25,7 +25,11 @@ async def lifespan(app: FastAPI):
     config = get_config()
     app.state.operations = BackendOperations()
     from workflows.quant.worker import run_worker
-    from workflows.reports.scheduler import get_offpeak_scheduler, get_zsxq_scheduler
+    from workflows.reports.scheduler import (
+        get_download_scheduler,
+        get_offpeak_scheduler,
+        get_zsxq_scheduler,
+    )
     from tools.auth.users import ensure_auth_schema
 
     quant_stop = asyncio.Event()
@@ -46,6 +50,7 @@ async def lifespan(app: FastAPI):
             (get_midday_scheduler, "午间60F邮件", True),
             (get_report_digest_scheduler, "研报观点早报", True),
             (get_zsxq_scheduler, "知识星球研报", config.get("zsxq_schedule.enabled", True)),
+            (get_download_scheduler, "知识星球研报下载", config.get("zsxq_schedule.enabled", True)),
             (get_offpeak_scheduler, "闲时模型解析", config.get("offpeak_processing.enabled", True)),
         )
         for factory, label, enabled in schedulers:

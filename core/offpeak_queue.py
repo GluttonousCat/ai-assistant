@@ -1,5 +1,6 @@
 """Local durable queue for work owned by the backend's off-peak scheduler."""
 
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -26,42 +27,43 @@ def enqueue(kind, **parameters):
     return key
 
 
-def drain(handlers, *, limit=16):
+def _complete(handlers, root, path):
+    """Run one queued unit under its own lock; True when it finished."""
+    with file_lock(root / "jobs" / f"{path.stem}.lock") as acquired:
+        if not acquired:
+            return False
+        job = read_json(path, strict=True)
+        if job.get("retry_at", "") > local_time().isoformat():
+            return False
+        try:
+            with background_models():
+                handlers[job["kind"]](**job["parameters"])
+        except OffPeakEnded:
+            return False          # the window closed; the unit waits for the next one
+        except Exception as exc:
+            attempts = job["attempts"] + 1
+            job.update(attempts=attempts, error=type(exc).__name__,
+                       retry_at=next_open().isoformat())
+            logger.warning("闲时任务 %s 执行失败 (%s %s 第 %s 次): %s: %s", path.stem, job["kind"],
+                           job.get("parameters"), attempts, type(exc).__name__, exc)
+            if attempts >= 3:
+                write_json(root / "failed" / path.name, job)
+                path.unlink()
+            else:
+                write_json(path, job)
+            return False
+        path.unlink()
+        return True
+
+
+def drain(handlers, *, limit=16, workers=1):
     """Complete eligible units and keep interrupted work for the next window."""
     root = queue_root()
     with file_lock(root / "worker.lock") as acquired:
         if not acquired:
             return 0
-        completed = 0
-        handled = 0
-        paths = sorted((root / "pending").glob("*.json"), key=lambda p: p.stat().st_mtime)
-        for path in paths:
-            with file_lock(root / "jobs" / f"{path.stem}.lock") as acquired:
-                if not acquired:
-                    continue
-                job = read_json(path, strict=True)
-                now = local_time()
-                if job.get("retry_at", "") > now.isoformat():
-                    continue
-                try:
-                    with background_models():
-                        handlers[job["kind"]](**job["parameters"])
-                except OffPeakEnded:
-                    break
-                except Exception as exc:
-                    attempts = job["attempts"] + 1
-                    job.update(attempts=attempts, error=type(exc).__name__,
-                               retry_at=next_open().isoformat())
-                    logger.warning("闲时任务 %s 执行失败 (%s 第 %s 次)", path.stem, job["kind"], attempts)
-                    if attempts >= 3:
-                        write_json(root / "failed" / path.name, job)
-                        path.unlink()
-                    else:
-                        write_json(path, job)
-                else:
-                    path.unlink()
-                    completed += 1
-                handled += 1
-                if handled >= limit:
-                    break
-        return completed
+        paths = sorted((root / "pending").glob("*.json"), key=lambda p: p.stat().st_mtime)[:limit]
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                return sum(pool.map(lambda path: _complete(handlers, root, path), paths))
+        return sum(_complete(handlers, root, path) for path in paths)
