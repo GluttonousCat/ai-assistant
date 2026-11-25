@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 import pandas as pd
 import pytest
@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.market_api import market_router
-from tools.market import limit_pools, limit_snapshots
+from tools.market import limit_concepts, limit_pools, limit_snapshots
 from workflows.market import sync_limit_board
 
 
@@ -86,3 +86,42 @@ def test_failed_session_does_not_replace_published_history(tmp_path, monkeypatch
     assert data["snapshot"]["trade_date"] == prior.isoformat()
     assert data["history"][0]["leaders"] == ["示例"]
     assert client.get(f"/api/v1/market/limit-board?trade_date={target}").status_code == 404
+
+
+def test_concepts_require_catalog_membership_and_correct_symbol():
+    payload = {"ssbk": [{"SECUCODE": "002579.SZ", "BOARD_NAME": name}
+                        for name in ("元件", "广东板块", "PCB", "人形机器人", "PCB")]}
+    assert limit_concepts.profile_concepts(payload, "002579.SZ", {"PCB", "人形机器人"}) == ["PCB", "人形机器人"]
+    with pytest.raises(ValueError, match="mismatched"):
+        limit_concepts.profile_concepts(payload, "603690.SH", {"PCB"})
+    assert limit_concepts.is_theme("近期摘帽")
+    assert not any(limit_concepts.is_theme(name) for name in ("最近多板", "专精特新", "融资融券"))
+
+
+def test_concept_backfill_reuses_sample_and_preserves_closing_snapshot(tmp_path, monkeypatch):
+    target = date(2026, 11, 24)
+    previous = date(2026, 11, 23)
+    monkeypatch.setattr(limit_snapshots, "snapshot_root", lambda: tmp_path)
+    monkeypatch.setattr(sync_limit_board, "snapshot_root", lambda: tmp_path)
+    monkeypatch.setattr(limit_snapshots, "expected_date", lambda **kwargs: target)
+    monkeypatch.setattr(sync_limit_board, "market_now", lambda: datetime(2026, 11, 25, 10))
+    for day, codes in [(target, ["002579.SZ", "603690.SH"]), (previous, ["002579.SZ"])]:
+        rows = [{"ts_code": code, "name": code, "streak": 1} for code in codes]
+        limit_snapshots.save_snapshot(day, {"trade_date": day.isoformat(), "market": {"turnover": 10},
+                                           "pools": {"up": rows, "broken": [], "down": []}})
+    original = (tmp_path / f"{target}.json").read_text(encoding="utf-8")
+    calls = []
+
+    def memberships(codes):
+        calls.append(codes)
+        return {"002579.SZ": ["PCB"]} if len(calls) == 1 else {"603690.SH": []}
+
+    monkeypatch.setattr(sync_limit_board, "fetch_memberships", memberships)
+    publish = sync_limit_board.publish_concepts.__wrapped__
+    assert publish(target, 2) == {"status": "partial", "unresolved": 1}
+    assert publish(target, 2) == {"status": "complete", "unresolved": 0}
+    assert calls == [{"002579.SZ", "603690.SH"}, {"603690.SH"}]
+    assert (tmp_path / f"{target}.json").read_text(encoding="utf-8") == original
+    assert limit_snapshots.limit_dashboard()["concepts"] == {
+        "observed_on": "2026-11-25", "by_stock": {"002579.SZ": ["PCB"], "603690.SH": []},
+    }

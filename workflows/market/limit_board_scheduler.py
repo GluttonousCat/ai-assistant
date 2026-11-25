@@ -8,7 +8,7 @@ from core.logger import get_logger
 from tools.kline.calendar import is_trading_day
 from tools.market.limit_snapshots import PUBLISH_HOUR
 from tools.market.refresh_clock import SHANGHAI, expected_date, market_now
-from workflows.market.sync_limit_board import publish_recent
+from workflows.market.sync_limit_board import refresh_limit_board
 from workflows.runtime.scheduled_task import ScheduledTask
 
 logger = get_logger(__name__)
@@ -39,7 +39,7 @@ class LimitBoardScheduler(ScheduledTask):
                 current, attempts = target, 0
             if target and attempts < 4:
                 try:
-                    self.last_result = await asyncio.to_thread(publish_recent, target)
+                    self.last_result = await asyncio.to_thread(refresh_limit_board, target)
                 except Exception as error:
                     logger.warning("涨停看板调度失败: %s", type(error).__name__)
                     self.last_result = {"status": "error"}

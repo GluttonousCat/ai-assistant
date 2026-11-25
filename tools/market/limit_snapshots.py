@@ -22,6 +22,14 @@ def save_snapshot(day, payload):
     write_json(snapshot_root() / f"{day.isoformat()}.json", payload)
 
 
+def load_concepts(day):
+    return read_json(snapshot_root() / "concepts" / f"{day.isoformat()}.json")
+
+
+def save_concepts(day, payload):
+    write_json(snapshot_root() / "concepts" / f"{day.isoformat()}.json", payload)
+
+
 def _session_dates():
     days = []
     for path in snapshot_root().glob("????-??-??.json"):
@@ -58,5 +66,6 @@ def limit_dashboard(day=None):
     prior = recaps.get(previous)
     if prior is None and previous in days:
         prior = _recap(load_snapshot(previous))
-    result.update(snapshot=snapshot, history=list(recaps.values()), previous=prior)
+    result.update(snapshot=snapshot, history=list(recaps.values()), previous=prior,
+                  concepts=load_concepts(selected) or None)
     return result

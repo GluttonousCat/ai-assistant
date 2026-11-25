@@ -35,10 +35,21 @@ button.limit-total { cursor: pointer; }
 .limit-tiers button { display: flex; gap: 7px; align-items: baseline; padding: 6px 10px; border: 1px solid #423329; border-radius: 6px; background: #1d1814; color: #dfbf9d; cursor: pointer; font: inherit; font-size: 12px; }
 .limit-tiers button:hover, .limit-tiers button[aria-pressed='true'] { border-color: #896044; background: #35241b; }
 .limit-tiers span { color: var(--limit-muted); font-size: 11px; }
+.limit-concept-leaders { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 16px 12px; }
+.limit-concept-leaders > span { margin-right: 3px; color: var(--limit-muted); font-size: 11px; }
+.limit-concept-leaders button, .limit-concept-tags button { border: 1px solid #49382b; border-radius: 5px; background: #211a14; color: #dec4a8; cursor: pointer; padding: 4px 7px; font: inherit; font-size: 11px; }
+.limit-concept-leaders button:hover, .limit-concept-leaders button[aria-pressed='true'] { border-color: #946547; background: #352318; }
+.limit-concept-leaders b { color: #f5c499; margin-left: 3px; }
 .limit-table { width: 100%; min-width: max-content; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .limit-table :is(th, td) { padding: 8px 12px; text-align: right; }
 .limit-table thead th { border-block: 1px solid var(--limit-line); background: #1a1612; color: #d2c2af; font-size: 12px; font-weight: 500; }
 .limit-table tr > :first-child { text-align: left; }
+.limit-table .limit-concept-cell { text-align: left; }
+.limit-concept-tags { display: flex; flex-wrap: wrap; gap: 4px; width: clamp(218px, 22vw, 320px); }
+.limit-concept-tags span { padding: 3px 6px; border-radius: 4px; background: #282019; color: #d4b798; font-size: 11px; line-height: 1.35; }
+.limit-concept-tags span.selected { color: #ffe1bd; background: #533523; }
+.limit-concept-tags button { color: var(--limit-muted); padding: 2px 5px; }
+.limit-concept-empty { color: var(--limit-muted); font-size: 11px; }
 .limit-table tr:not(.limit-group) > th:first-child { position: sticky; left: 0; z-index: 1; min-width: 115px; }
 .limit-group th { background: #262019; color: #e1bc91; }
 .limit-group span, .limit-group small { margin-left: 8px; font-size: 11px; font-weight: 400; color: #b7a18a; }
@@ -61,6 +72,7 @@ button.limit-total { cursor: pointer; }
   .limit-detail-head .limit-controls { width: 100%; }
   .limit-detail-head input { flex: 1; min-width: 110px; }
   .limit-table :is(th, td) { padding: 7px 10px; }
+  .limit-concept-tags { width: 160px; }
   .market-section-tabs { gap: 4px; }
   .market-section-tabs button { white-space: nowrap; padding-inline: 5px; }
 }
