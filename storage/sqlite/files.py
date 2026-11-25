@@ -31,6 +31,7 @@ class FilesDatabase(BaseDatabase):
                 local_path TEXT,
                 download_time TIMESTAMP,
                 fail_count INTEGER DEFAULT 0,
+                last_error TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         ''')
@@ -46,6 +47,12 @@ class FilesDatabase(BaseDatabase):
                 status TEXT DEFAULT 'running'
             )
         ''')
+
+        # A database created before a column existed gets it here.
+        present = {row[1] for row in self.cursor.execute("PRAGMA table_info(files)")}
+        for column, definition in (("fail_count", "INTEGER DEFAULT 0"), ("last_error", "TEXT")):
+            if column not in present:
+                self.cursor.execute(f"ALTER TABLE files ADD COLUMN {column} {definition}")
 
         self.conn.commit()
 
@@ -95,15 +102,16 @@ class FilesDatabase(BaseDatabase):
             due.append(row[:5])
         return due[:limit]
 
-    def update_status(self, file_id: int, status: str, local_path: str = None):
-        """Update the download status"""
+    def update_status(self, file_id: int, status: str, local_path: str = None, error: str = None):
+        """Update the download status; a failure keeps its reason"""
         if status == 'failed':
             self.cursor.execute('''
                 UPDATE files SET download_status='failed',
                     fail_count = COALESCE(fail_count, 0) + 1,
-                    download_time = CURRENT_TIMESTAMP
+                    download_time = CURRENT_TIMESTAMP,
+                    last_error = ?
                 WHERE file_id = ?
-            ''', (file_id,))
+            ''', (error, file_id))
             self.conn.commit()
             return
         if local_path:

@@ -95,9 +95,9 @@ class FileDownloader:
             path = os.path.join(self.download_dir, f"{file_id}_{safe_name}")
         return path
 
-    def _fail(self, reason: str) -> bool:
+    def _fail(self, reason: str) -> str:
         logger.warning(f"下载失败: {reason}")
-        return False
+        return reason
 
     # ---------- Topic-attachment download (topic_files; most research reports come from here) ----------
     def download_topic_files(self, max_files: int = 1) -> Dict[str, int]:
@@ -238,8 +238,8 @@ class FileDownloader:
         logger.warning(f"获取下载链接失败 file_id={file_id}: {failure}")
         return None
 
-    def download_file(self, file_info: Dict) -> bool:
-        """Download a single file."""
+    def download_file(self, file_info: Dict) -> Optional[str]:
+        """Download a single file. Returns None on success, otherwise the failure reason."""
         file_data = file_info.get('file', {})
         file_id = file_data.get('file_id') or file_data.get('id')
         file_name = file_data.get('name', 'unknown')
@@ -259,7 +259,7 @@ class FileDownloader:
             existing_size = os.path.getsize(file_path)
             if existing_size == file_size:
                 self.log(f"   ✅ 文件已存在且完整，跳过")
-                return True
+                return None
 
         # Fetch the download URL
         download_url = self.get_download_url(file_id)
@@ -292,7 +292,7 @@ class FileDownloader:
             # Enforced long sleep (after every download)
             self._long_delay()
 
-            return True
+            return None
 
         except Exception as e:
             self.log(f"   ❌ 下载异常: {e}")
@@ -409,7 +409,7 @@ class FileDownloader:
             and os.path.getsize(row["local_path"]) != row["size"]
         ]
         for file_id in replaced:
-            self.db.update_status(file_id, 'failed')
+            self.db.update_status(file_id, 'failed', error="文件被同名下载替换，重新下载")
         if replaced:
             logger.info(f"重新下载被同名文件覆盖的记录: {len(replaced)} 个")
         return len(replaced)
@@ -437,14 +437,14 @@ class FileDownloader:
                 }
             }
 
-            result = self.download_file(file_info)
+            reason = self.download_file(file_info)
 
-            if result:
+            if reason is None:
                 stats['success'] += 1
                 self.db.update_status(file_id, 'completed', self._local_path(file_id, name, size))
             else:
                 stats['failed'] += 1
-                self.db.update_status(file_id, 'failed')
+                self.db.update_status(file_id, 'failed', error=reason)
 
             self.db.commit()
 

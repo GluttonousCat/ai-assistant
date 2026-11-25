@@ -360,7 +360,7 @@ curl -X POST "http://localhost:9001/crawl/latest" -H "Content-Type: application/
 | 8 | 短内容/无文本话题误入库 | `scripts/sync_zxsq_to_pg.py` | 70+ 条 `content_chars=0` 垃圾数据 | 准入过滤（正文 ≥30 字） |
 | 9 | 扫描件的水印文字层被当成正文 | `tools/pdf/text.py`、`skills/report/document.py`、`tools/finance/report_extractor.py` | 每页只有「知识星球：猫哥的研报圈」的扫描件不进 OCR，分析拿到的全是水印；35 篇被标 `failed`（22 篇）或存了无效分析（13 篇） | 新增 `has_body_text`：忽略跨页重复的行，任一页自有文字不足 100 字即视为无正文，三处入口统一走 OCR |
 | 10 | 磁盘文件名只用清洗后的原名 | `tools/zsxq/downloader.py` | 清洗会丢标点，不同附件同名时后下载的覆盖先下载的；27 条记录的磁盘文件已是另一份文档 | 同名但大小不同时存为 `{file_id}_{原名}`；每轮开始把文件已被替换的完成记录重新标失败，由重试重下 |
-| 11 | 下载失败 6 次即永久放弃 | `storage/sqlite/files.py`、`tools/zsxq/downloader.py`、`workflows/reports/fetch.py` | 重试先重置为 pending 再排到积压末尾，实际轮不到；失败原因不落日志；60 篇被放弃 | 按时间退避（1 小时起逐次翻倍，7 天封顶）直接重试；原因写入 `tools.log`；`fail_count` 补进建表语句 |
+| 11 | 下载失败 6 次即永久放弃 | `storage/sqlite/files.py`、`tools/zsxq/downloader.py`、`workflows/reports/fetch.py` | 重试先重置为 pending 再排到积压末尾，实际轮不到；失败原因不落日志；60 篇被放弃 | 按时间退避（1 小时起逐次翻倍，7 天封顶）直接重试；失败原因写进记录的 `last_error` 和 `tools.log`；`fail_count` 补进建表语句，旧库自动补列 |
 
 ## 12. 运维与常见问题
 
@@ -385,7 +385,12 @@ curl "http://localhost:9001/reports"  # See the group API.
 图片型 PDF（包括文本层里只有水印的）在闲时窗口走视觉 OCR，每册识别前 10 页，带页码写回正文后自动接续分析。已保存了分析结果但原件没有可读文本的研报，用 `python -m workflows.reports.reanalyze --unread` 预览，加 `--limit N --apply` 重新排队。
 
 ### Q: 下载失败的文件还会再试吗？
-会。失败后按 1 小时、12 小时、1 天、2 天、4 天、7 天的间隔退避重试，7 天封顶，不再有次数上限；每轮最多重试 3 个，原因记在 `logs/tools.log`。
+会。失败后按 1 小时、12 小时、1 天、2 天、4 天、7 天的间隔退避重试，7 天封顶，不再有次数上限；每轮最多重试 3 个。失败记录一直留在 `files` 表里，`last_error` 是最后一次失败的原因：
+
+```sql
+SELECT file_id, name, fail_count, last_error, download_time
+FROM files WHERE download_status = 'failed' ORDER BY download_time;
+```
 
 ### Q: 单次运行太慢怎么办？
 - `--max-fetch 5` 减少单次下载量
