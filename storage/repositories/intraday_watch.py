@@ -7,8 +7,11 @@ from core.config import get_config
 from core.local_state import read_json, write_json, file_lock
 
 
+OBSERVATION_VERSION = "60f-intraday-v1.2"
+
+
 def root():
-    return Path(get_config().root_dir) / "output" / "market" / "intraday_watch"
+    return Path(get_config().root_dir) / "output" / "market" / "intraday_watch" / OBSERVATION_VERSION
 
 
 def _report_path(run_id=None):

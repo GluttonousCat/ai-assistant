@@ -3,17 +3,16 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 import json
-from pathlib import Path
 import time
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from core.config import get_config
 from core.local_state import file_lock, read_json, write_json
 from core.logger import get_logger
 from core.observability import observed, task_progress
 from storage.repositories.market import save_closed_prefix
+from storage.repositories.intraday_watch import root as observation_root
 from storage.repositories.trend import save_adjustments
 from tools.market.adjustments import fetch_adjustments
 from tools.market.sina_transport import fetch_sina_history
@@ -79,11 +78,10 @@ def closed_prefix(frame, day, cutoff, now):
 
 @observed("intraday_collect", "盘中60F行情采集")
 def collect(day, cutoff="11:30", workers=4, limit=0):
-    cfg = get_config()
     now = datetime.now(ZoneInfo("Asia/Shanghai"))
     if cutoff not in SLOTS or day != str(now.date()) or pd.Timestamp(f"{day} {cutoff}") > pd.Timestamp(now).tz_localize(None):
         raise ValueError("仅采集今天已经完成的原生60F时点")
-    root = Path(cfg.root_dir) / "output" / "market" / "intraday_watch"
+    root = observation_root()
     run_id = f"{day}_{cutoff.replace(':', '')}"
     folder = root / "samples" / f"{run_id}_{limit}" if limit else root / run_id
     folder.mkdir(parents=True, exist_ok=True)

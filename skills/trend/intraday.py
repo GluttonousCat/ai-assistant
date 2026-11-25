@@ -73,9 +73,11 @@ def _legacy_followup(run_id, created_at):
 
 
 def dashboard():
+    schedule = intraday_schedule()
     report = intraday_report()
     if not report:
-        return None
+        return {"data": [], "as_of": None, "schedule": schedule,
+                "note": "等待首轮盘中观察发布。"}
     public = {key: value for key, value in report.items() if key != "scan_status"}
     if "follow_up" not in public and all(report.get(key) for key in ("run_id", "created_at", "as_of", "daily_as_of")):
         try:
@@ -89,7 +91,7 @@ def dashboard():
         statuses["candidate"] -= removed
         statuses["filtered"] = statuses.get("filtered", 0) + removed
     return {**public, "data": candidates, "statuses": statuses,
-            "minimum_score": RESONANCE_MIN_SCORE, "schedule": intraday_schedule()}
+            "minimum_score": RESONANCE_MIN_SCORE, "schedule": schedule}
 
 
 def chart(code, run_id=None, timeframe="60F"):

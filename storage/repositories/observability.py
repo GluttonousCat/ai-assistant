@@ -8,6 +8,7 @@ from core.config import get_config
 from core.local_state import file_lock, read_json
 from core.logger import log_directory
 from core.observability import redact, runs_root, secret_values
+from storage.repositories.intraday_watch import root as intraday_root
 
 LOG_SOURCES = {
     "jobs": "后台任务",
@@ -83,7 +84,7 @@ def task_snapshot():
     active = [r for r in rows if r.get("status") in ("running", "queued")]
     history = [r for r in rows if r.get("status") not in ("running", "queued")][:60]
     market = read_json(root / "market/refresh/status.json")
-    intraday = read_json(root / "market/intraday_watch/scheduler.json")
+    intraday = read_json(intraday_root() / "scheduler.json")
     mail_paths = sorted(
         (root / "market/email_digest").glob("????-??-??/*/delivery.json"),
         key=lambda p: p.stat().st_mtime,

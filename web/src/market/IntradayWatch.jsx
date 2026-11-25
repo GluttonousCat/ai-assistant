@@ -78,7 +78,7 @@ export default function IntradayWatch({ industries }) {
   const progress = job?.progress
 
   return <section className="intraday-watch">
-    <header className="intraday-header"><div><h2>盘中60F观察</h2><p>交易日四次更新已收盘60F，观察结构演变，等待盘后复核。</p></div><button className="btn ghost" disabled={busy} onClick={() => setRevision((v) => v + 1)}>{busy ? '读取中…' : '刷新观察结果'}</button></header>
+    <header className="intraday-header"><div><h2>盘中60F观察 {job?.observation_version && <ScreenVersionBadge version={job.observation_version} title="盘中观察版本" />}</h2><p>交易日四次更新已收盘60F，观察结构演变，等待盘后复核。</p></div><button className="btn ghost" disabled={busy} onClick={() => setRevision((v) => v + 1)}>{busy ? '读取中…' : '刷新观察结果'}</button></header>
     <div className="intraday-sessions" aria-label="60F自动更新时间">{SLOTS.map((slot) => <span key={slot} className={slots.includes(slot) ? 'complete' : ''}><b>{slot}</b><small>收盘</small></span>)}<p>收盘2分钟后开始更新 · 页面每分钟检查新结果</p></div>
     {working && <div className="intraday-job" role="status">正在{job.status === 'collecting' ? '采集' : '计算'} {job.run_id.replace('_', ' · ')}{progress?.total ? `：${progress.completed} / ${progress.total}只` : '…'}。完成后自动显示新名单。</div>}
     {job?.status === 'error' && <div className="trend-notice" role="status">本轮更新尚未完成，{job.attempts >= 3 ? '已达本轮重试上限，将等待下一时点' : '后台保留断点重试'}。下方仍为最近一次成功结果。</div>}
@@ -89,7 +89,7 @@ export default function IntradayWatch({ industries }) {
       <IntradayFollowUp rows={report.follow_up} industries={industries} />
       <HourlyWatches key={report.run_id} rows={report.hourly_watches} runId={report.run_id} />
       <IntradayConfirmations key={`${report.run_id}:${report.created_at}`} rows={report.base_confirmations} runId={report.run_id} industries={industries} />
-      <h3 className="intraday-section-title">盘中观察信号 <ScreenVersionBadge version={report.strategy_version} /></h3>
+      <h3 className="intraday-section-title">盘中观察信号 <ScreenVersionBadge version={report.strategy_version} title="来源筛选策略" /></h3>
       <div className="tracking-stats intraday-stats">
         <div><span>采集范围</span><strong>{report.universe}<small>只</small></strong><p>{report.config?.universe_scope === 'sh_sz_non_st' ? '沪深 A 股 · 排除 ST 与退市' : '当前已保存的非ST股票池'}</p></div>
         <div><span>已完成前缀可得</span><strong>{report.collected}<small>只</small></strong><p>{report.collection_failed}只获取不完整，未据此推荐</p></div>
