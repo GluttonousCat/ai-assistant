@@ -10,11 +10,14 @@ import random
 import requests
 from typing import Dict, Optional
 
+from core.logger import get_logger
 from storage.sqlite.files import FilesDatabase
 from storage.sqlite.topics import TopicsDatabase
 from core.paths import PathManager
 from core.helpers import clean_cookie, sanitize_filename, is_chinese_translated
 from tools.zsxq.anti_detect import AntiDetectManager
+
+logger = get_logger(__name__)
 
 
 class FileDownloader:
@@ -82,6 +85,19 @@ class FileDownloader:
             if self.is_stopped():
                 return
             time.sleep(0.5)
+
+    def _local_path(self, file_id: int, name: str, size: int) -> str:
+        """Files are stored under their sanitized name. A different file that
+        shares the name gets a prefixed copy instead of replacing it."""
+        safe_name = sanitize_filename(name) or f"file_{file_id}"
+        path = os.path.join(self.download_dir, safe_name)
+        if os.path.exists(path) and os.path.getsize(path) != size:
+            path = os.path.join(self.download_dir, f"{file_id}_{safe_name}")
+        return path
+
+    def _fail(self, reason: str) -> bool:
+        logger.warning(f"下载失败: {reason}")
+        return False
 
     # ---------- Topic-attachment download (topic_files; most research reports come from here) ----------
     def download_topic_files(self, max_files: int = 1) -> Dict[str, int]:
@@ -201,6 +217,7 @@ class FileDownloader:
         """Fetch the download URL."""
         url = f"{self.base_url}/v2/files/{file_id}/download_url"
 
+        failure = "接口未返回下载地址"
         for retry in range(3):
             try:
                 headers = self.anti_detect.get_headers()
@@ -210,12 +227,15 @@ class FileDownloader:
                     data = resp.json()
                     if data.get('succeeded'):
                         return data.get('resp_data', {}).get('download_url')
-
-                time.sleep(2 * (retry + 1))
+                    failure = f"接口返回 {data.get('error')}"
+                else:
+                    failure = f"HTTP {resp.status_code}"
             except Exception as e:
                 self.log(f"⚠️ 获取下载链接失败: {e}")
-                time.sleep(2 * (retry + 1))
+                failure = type(e).__name__
+            time.sleep(2 * (retry + 1))
 
+        logger.warning(f"获取下载链接失败 file_id={file_id}: {failure}")
         return None
 
     def download_file(self, file_info: Dict) -> bool:
@@ -230,14 +250,9 @@ class FileDownloader:
         self.log(f"📥 下载: {file_name} ({file_size/1024:.1f}KB)")
 
         if self.is_stopped():
-            return False
+            return self._fail(f"file_id={file_id} 下载被中止")
 
-        # Sanitize the file name
-        safe_name = sanitize_filename(file_name)
-        if not safe_name:
-            safe_name = f"file_{file_id}"
-
-        file_path = os.path.join(self.download_dir, safe_name)
+        file_path = self._local_path(file_id, file_name, file_size)
 
         # Skip if already downloaded
         if os.path.exists(file_path):
@@ -250,14 +265,14 @@ class FileDownloader:
         download_url = self.get_download_url(file_id)
         if not download_url:
             self.log(f"   ❌ 无法获取下载链接")
-            return False
+            return self._fail(f"file_id={file_id} {file_name[:60]} 无法获取下载链接")
 
         try:
             # Streamed download
             resp = self.session.get(download_url, timeout=300, stream=True)
             if resp.status_code != 200:
                 self.log(f"   ❌ 下载失败: HTTP {resp.status_code}")
-                return False
+                return self._fail(f"file_id={file_id} {file_name[:60]} HTTP {resp.status_code}")
 
             with open(file_path, 'wb') as f:
                 for chunk in resp.iter_content(chunk_size=8192):
@@ -271,7 +286,7 @@ class FileDownloader:
             if file_size > 0 and actual_size != file_size:
                 self.log(f"   ⚠️ 大小不匹配: 预期{file_size}, 实际{actual_size}")
 
-            self.log(f"   ✅ 下载完成: {safe_name}")
+            self.log(f"   ✅ 下载完成: {os.path.basename(file_path)}")
             self.download_count += 1
 
             # Enforced long sleep (after every download)
@@ -283,7 +298,7 @@ class FileDownloader:
             self.log(f"   ❌ 下载异常: {e}")
             if os.path.exists(file_path):
                 os.remove(file_path)
-            return False
+            return self._fail(f"file_id={file_id} {file_name[:60]} {type(e).__name__}: {e}")
 
     def _long_delay(self):
         """Enforced long sleep."""
@@ -378,6 +393,29 @@ class FileDownloader:
                 self.log(f"⏭️ …共跳过中文版 {len(skipped)} 个")
         files = files[:max_files]
 
+        return self._download_rows(files)
+
+    def download_retry(self, limit: int = 3) -> Dict[str, int]:
+        """Download failed files whose retry is due."""
+        return self._download_rows(self.db.get_retry_files(limit=limit))
+
+    def requeue_replaced(self) -> int:
+        """Fail the completed records whose file was replaced by a same-name
+        download, so the retry downloads them again under their own name."""
+        replaced = [
+            row["file_id"] for row in self.db.get_completed_files(limit=-1)
+            if row["size"] and os.path.isfile(row["local_path"])
+            and os.path.basename(row["local_path"]) == sanitize_filename(row["name"] or "")
+            and os.path.getsize(row["local_path"]) != row["size"]
+        ]
+        for file_id in replaced:
+            self.db.update_status(file_id, 'failed')
+        if replaced:
+            logger.info(f"重新下载被同名文件覆盖的记录: {len(replaced)} 个")
+        return len(replaced)
+
+    def _download_rows(self, files) -> Dict[str, int]:
+        """Download the selected rows and record each outcome."""
         if not files:
             self.log("📭 无待下载文件")
             return {'total': 0, 'success': 0, 'failed': 0}
@@ -403,9 +441,7 @@ class FileDownloader:
 
             if result:
                 stats['success'] += 1
-                safe_name = sanitize_filename(name) or f"file_{file_id}"
-                local_path = os.path.join(self.download_dir, safe_name)
-                self.db.update_status(file_id, 'completed', local_path)
+                self.db.update_status(file_id, 'completed', self._local_path(file_id, name, size))
             else:
                 stats['failed'] += 1
                 self.db.update_status(file_id, 'failed')

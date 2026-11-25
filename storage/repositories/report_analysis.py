@@ -199,3 +199,14 @@ def completed_attachment_page(limit, before_id=None, report_id=None):
             f"FROM fin.report_meta WHERE {' AND '.join(conditions)} ORDER BY report_id DESC LIMIT %s",
             tuple(args),
         )
+
+
+def extracted_attachments():
+    """Analyzed attachments saved with a text layer but without an OCR body, newest first."""
+    with PgClient(read_only=True) as pg:
+        return pg.fetch_all(
+            "SELECT report_id, title, file_path FROM fin.report_meta "
+            f"WHERE {_REPORT_SOURCE} AND analysis_status IN ('done','failed') "
+            "AND extraction_status='extracted' AND file_path ~* '\\.pdf$' "
+            "AND content_text !~ '^\\[\\[PDF_PAGE:' ORDER BY report_id DESC"
+        )

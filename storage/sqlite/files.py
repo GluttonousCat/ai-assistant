@@ -4,9 +4,12 @@ File database module
 Consolidates the core functionality of the former zsxq_file_database.py
 """
 from typing import Dict, Any, Optional, List
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from storage.sqlite.base import BaseDatabase
+
+# Hours to wait before retrying a failed download; the index is the failure count minus one.
+_RETRY_HOURS = (1, 12, 24, 48, 96, 168)
 
 
 class FilesDatabase(BaseDatabase):
@@ -27,6 +30,7 @@ class FilesDatabase(BaseDatabase):
                 download_status TEXT DEFAULT 'pending',
                 local_path TEXT,
                 download_time TIMESTAMP,
+                fail_count INTEGER DEFAULT 0,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         ''')
@@ -71,16 +75,25 @@ class FilesDatabase(BaseDatabase):
         return self.cursor.fetchall()
 
     def get_retry_files(self, limit: int = 3) -> List[tuple]:
-        """Get failed files to retry (most recent failure first; fail_count<=5 prevents infinite retries)"""
+        """Failed files whose retry is due, longest-waiting first. The wait
+        doubles after each failure (capped at a week) instead of giving up, so
+        a transient fault is retried on the next round and a broken file fades
+        into the background."""
         self.cursor.execute('''
-            SELECT file_id, name, size, download_count, create_time
+            SELECT file_id, name, size, download_count, create_time, fail_count, download_time
             FROM files
-            WHERE download_status = 'failed' AND fail_count <= 5
-              AND lower(name) NOT LIKE '%.mp3'
-            ORDER BY download_time DESC
-            LIMIT ?
-        ''', (limit,))
-        return self.cursor.fetchall()
+            WHERE download_status = 'failed' AND lower(name) NOT LIKE '%.mp3'
+            ORDER BY download_time
+        ''')
+        now = datetime.now(timezone.utc)
+        due = []
+        for row in self.cursor.fetchall():
+            if row[6]:
+                waited = now - datetime.fromisoformat(row[6]).replace(tzinfo=timezone.utc)
+                if waited < timedelta(hours=_RETRY_HOURS[min(row[5] or 1, len(_RETRY_HOURS)) - 1]):
+                    continue
+            due.append(row[:5])
+        return due[:limit]
 
     def update_status(self, file_id: int, status: str, local_path: str = None):
         """Update the download status"""

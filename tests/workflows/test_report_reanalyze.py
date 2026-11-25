@@ -43,6 +43,24 @@ def test_explicit_apply_continues_after_individual_failure(monkeypatch, capsys):
     assert "--report-id 8 --apply" in output and "#7 已排队" in output
 
 
+def test_unread_scope_queues_ocr_only_for_pdfs_without_their_own_text(monkeypatch, tmp_path):
+    stamped, text = tmp_path / "stamped.pdf", tmp_path / "text.pdf"
+    stamped.touch()
+    text.touch()
+    monkeypatch.setattr(reanalyze.report_analysis, "extracted_attachments", lambda: [
+        {"report_id": 1, "title": "甲", "file_path": str(stamped)},
+        {"report_id": 2, "title": "乙", "file_path": str(text)},
+        {"report_id": 3, "title": "丙", "file_path": str(tmp_path / "missing.pdf")},
+    ])
+    pages = {str(stamped): ["知识星球：猫哥的研报圈"] * 3,
+             str(text): ["正文" * 200 + f"第{i}页" for i in range(3)]}
+    monkeypatch.setattr("tools.pdf.text.extract_text_pages", lambda path: pages[path])
+    queued = []
+    monkeypatch.setattr(reanalyze, "enqueue", lambda kind, report_id: queued.append((kind, report_id)))
+    assert reanalyze.main(["--unread", "--apply"]) == 0
+    assert queued == [("report_ocr", 1)]
+
+
 def test_upgrade_rechecks_version_before_model_call(monkeypatch):
     from skills.base import SkillContext
     from skills.report.skill import ReportSkill

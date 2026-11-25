@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from tools.finance.report_extractor import get_extractor
+from tools.pdf import has_body_text
 
 _OCR_PAGE = re.compile(r"^\[\[PDF_PAGE:([1-9]\d*)\]\][ \t]*\r?\n", re.MULTILINE)
 _CHUNK_CHARS = 24_000
@@ -90,7 +91,7 @@ def load_document(row) -> Document:
         return Document(_segments(pages), "pdf_ocr", total, missing, total is None)
 
     pages = get_extractor().pdf_pages(path) if local_pdf else []
-    if pages and any(page.strip() for page in pages):
+    if has_body_text(pages):
         missing = tuple(i for i, body in enumerate(pages, 1) if not body.strip())
         return Document(_segments(enumerate(pages, 1)), "pdf_text", len(pages), missing)
     if pages and (zsxq_attachment or row.get("extraction_status") != "extracted"):

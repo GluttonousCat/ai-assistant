@@ -6,18 +6,20 @@ import base64
 from typing import List, Tuple
 
 from core.logger import get_logger
+from tools.pdf.text import has_body_text
 
 logger = get_logger(__name__)
 
 
 def is_image_pdf(path: str, max_pages_check: int = 3) -> bool:
-    """Detect whether a PDF is image-based/scanned (first few pages have an
-    empty text layer plus at least one image per page).
+    """Detect whether a PDF is image-based/scanned (first few pages have no
+    text of their own plus at least one image per page).
 
     This check is the OCR gate: if the text layer has content, go straight
-    to extract_text and save the vision-call cost. Any exception or missing
-    library returns False (prefer one wasted empty extraction over
-    misclassifying a normal PDF as scanned).
+    to extract_text and save the vision-call cost. A watermark repeated on
+    the pages is not content. Any exception or missing library returns False
+    (prefer one wasted empty extraction over misclassifying a normal PDF as
+    scanned).
     """
     try:
         import fitz
@@ -28,13 +30,9 @@ def is_image_pdf(path: str, max_pages_check: int = 3) -> bool:
             n = min(len(doc), max_pages_check)
             if n == 0:
                 return False
-            for i in range(n):
-                page = doc[i]
-                if page.get_text().strip():
-                    return False
-                if not page.get_images():
-                    return False
-            return True
+            if has_body_text([doc[i].get_text() for i in range(n)]):
+                return False
+            return all(doc[i].get_images() for i in range(n))
     except Exception:
         return False
 

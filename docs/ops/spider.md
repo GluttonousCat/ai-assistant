@@ -2,7 +2,7 @@
 
 > 爬虫层完整技术文档: 架构 / 配置 / 反检测 / 数据仓库对接 / 每日定时抓取 / 实测接入
 > 对应 PRD: F4 研报一致性校验 (M4) 的数据采集端
-> 更新时间: 2026-08-16
+> 更新时间: 2026-11-25
 > 关联文档: `PRD.md`, `data_process.md` (数据层)
 
 ---
@@ -216,11 +216,11 @@ text = get_extractor().extract("path/to/report.pdf")
 
 ### 7.1 后端调度器 (生产环境, 推荐)
 
-`core/zsxq_scheduler.py` 是随 FastAPI 后端常驻的 **asyncio 定时任务**, 无需额外 cron/schtasks:
+`workflows/reports/scheduler.py` 是随 FastAPI 后端常驻的 **asyncio 定时任务**, 无需额外 cron/schtasks:
 
-- **调度时点**: 默认每天 **07:00 与 23:00** 各跑一轮 (`config.yaml` → `zsxq_schedule.run_hours`, 可改)
-- 启动补跑: 开机晚于 07:00 且当天未跑时立即补跑一轮
-- 每轮流程: 爬话题 → 收集+下载文件 (限额) → 同步 PG → LLM 元数据/深度提取
+- **调度时点**: 默认每天北京时间 **0 点与 12 点** 各跑一轮 (`config.yaml` → `zsxq_schedule.run_hours`, 可改)
+- 启动补跑: 重启后检查最近一轮的回执, 未完成则补跑一轮
+- 每轮流程: 爬话题 → 收集文件清单 → 重试到期的失败下载 (至多 3 个) → 下载新文件 (默认每轮 15 个) → 逐篇同步 PG 并登记闲时解析
 - 幂等: 话题/文件按 ID 查重, PG 同步断点续传, LLM 提取按 analysis_status
 
 调度器每轮复用 `daily_fetch_zxsq.run_once`:
@@ -358,6 +358,9 @@ curl -X POST "http://localhost:9001/crawl/latest" -H "Content-Type: application/
 | 6 | 同步水位按 `total` 累加 | `scripts/sync_zxsq_to_pg.py` | 有 `continue` 跳过时会死循环 | 按实际最大主键推进 |
 | 7 | 话题附件不入库 | `storage/sqlite/topics.py` | 话题 JSON 里的 `talk.files` 丢失 | 新增 `topic_files` 表 + `import_topic_files` |
 | 8 | 短内容/无文本话题误入库 | `scripts/sync_zxsq_to_pg.py` | 70+ 条 `content_chars=0` 垃圾数据 | 准入过滤（正文 ≥30 字） |
+| 9 | 扫描件的水印文字层被当成正文 | `tools/pdf/text.py`、`skills/report/document.py`、`tools/finance/report_extractor.py` | 每页只有「知识星球：猫哥的研报圈」的扫描件不进 OCR，分析拿到的全是水印；35 篇被标 `failed`（22 篇）或存了无效分析（13 篇） | 新增 `has_body_text`：忽略跨页重复的行，任一页自有文字不足 100 字即视为无正文，三处入口统一走 OCR |
+| 10 | 磁盘文件名只用清洗后的原名 | `tools/zsxq/downloader.py` | 清洗会丢标点，不同附件同名时后下载的覆盖先下载的；27 条记录的磁盘文件已是另一份文档 | 同名但大小不同时存为 `{file_id}_{原名}`；每轮开始把文件已被替换的完成记录重新标失败，由重试重下 |
+| 11 | 下载失败 6 次即永久放弃 | `storage/sqlite/files.py`、`tools/zsxq/downloader.py`、`workflows/reports/fetch.py` | 重试先重置为 pending 再排到积压末尾，实际轮不到；失败原因不落日志；60 篇被放弃 | 按时间退避（1 小时起逐次翻倍，7 天封顶）直接重试；原因写入 `tools.log`；`fail_count` 补进建表语句 |
 
 ## 12. 运维与常见问题
 
@@ -379,7 +382,10 @@ curl "http://localhost:9001/reports"  # See the group API.
 附件 JSON 只有 `file` 字段时，`import_topic_files` 会抓 `file.download_url`/`file.url`；实在没有则需从 `get_download_url()` API 补。
 
 ### Q: 扫描版 PDF 提取不出文本怎么办？
-当前策略是**用关联话题文本**作为研报正文（核心观点全文已入库）。如需全文 OCR，可后续引入 PaddleOCR（依赖较重，需评估）。
+图片型 PDF（包括文本层里只有水印的）在闲时窗口走视觉 OCR，每册识别前 10 页，带页码写回正文后自动接续分析。已保存了分析结果但原件没有可读文本的研报，用 `python -m workflows.reports.reanalyze --unread` 预览，加 `--limit N --apply` 重新排队。
+
+### Q: 下载失败的文件还会再试吗？
+会。失败后按 1 小时、12 小时、1 天、2 天、4 天、7 天的间隔退避重试，7 天封顶，不再有次数上限；每轮最多重试 3 个，原因记在 `logs/tools.log`。
 
 ### Q: 单次运行太慢怎么办？
 - `--max-fetch 5` 减少单次下载量

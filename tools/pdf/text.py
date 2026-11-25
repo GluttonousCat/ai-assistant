@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections import Counter
 
 from core.logger import get_logger
 
@@ -28,6 +29,24 @@ def extract_text(path: str) -> str:
     returned); route them to ocr_pdf for vision recognition.
     """
     return "\n".join(extract_text_pages(path))
+
+
+# A page with fewer characters of its own text than this has nothing to analyze.
+_BODY_CHARS = 100
+
+
+def has_body_text(pages: list[str]) -> bool:
+    """Whether any page carries text of its own. Scanned files often expose a
+    text layer made of a watermark repeated on every page; lines found on most
+    pages are ignored, so such files stay on the image-PDF route to ocr_pdf.
+    """
+    lines = [{line.strip() for line in page.splitlines() if line.strip()} for page in pages]
+    seen = Counter(line for page in lines for line in page)
+    stamps = {line for line, count in seen.items() if len(pages) > 1 and count * 2 > len(pages)}
+    return any(
+        sum(len("".join(line.split())) for line in page if line not in stamps) >= _BODY_CHARS
+        for page in lines
+    )
 
 
 def extract_text_pages(path: str, *, layout: bool = False) -> list[str]:

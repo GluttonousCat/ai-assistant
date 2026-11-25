@@ -84,13 +84,16 @@ def run_once(
     result["pending_before"] = pending_before
 
     if max_fetch > 0:
-        retry = dl.db.get_retry_files(limit=3)
-        for row in retry:
-            dl.db.update_status(row[0], "pending")
-        if retry:
-            dl.db.commit()
-            pending_before += len(retry)
-            logger.info("本轮重试 %s 个下载任务", len(retry))
+        dl.requeue_replaced()
+        # Failed downloads are retried here rather than queued behind the pending backlog.
+        for _ in range(3):
+            stats = dl.download_retry(limit=1)
+            if not stats.get("total"):
+                break
+            if stats.get("failed"):
+                task_progress(warning="重试下载仍未成功，请查看采集日志")
+            if stats.get("success"):
+                logger.info(f"🔬 已处理重试下载 ({_process_one_report(group_id)})")
 
     processed = 0
     if pending_before > 0 and max_fetch > 0:

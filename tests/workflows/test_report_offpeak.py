@@ -45,6 +45,38 @@ def test_download_callback_syncs_and_deduplicates(monkeypatch):
     merge.assert_called_once()
 
 
+def test_round_retries_failed_downloads_ahead_of_the_pending_backlog(monkeypatch):
+    calls = []
+
+    class Downloader:
+        db = Mock(get_stats=Mock(return_value={"pending": 0}))
+
+        def __init__(self, *args):
+            pass
+
+        def collect_files(self, max_pages):
+            return {}
+
+        def requeue_replaced(self):
+            calls.append("requeue")
+
+        def download_retry(self, limit):
+            calls.append(("retry", limit))
+            return {"total": 0, "success": 0, "failed": 0}
+
+        def download_pending(self, max_files):
+            pytest.fail("a failed file must not be reset to pending behind the backlog")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(fetch, "FileDownloader", Downloader)
+    monkeypatch.setattr(fetch, "get_config", lambda: Mock(zsxq_cookie="cookie"))
+    monkeypatch.setattr("workflows.reports.sync.ZSXQ2PGSync", Mock())
+    fetch.run_once("g", max_fetch=15, crawl_topics=False)
+    assert calls == ["requeue", ("retry", 1)]
+
+
 def test_queue_survives_cutoff_and_repeated_submission(monkeypatch, tmp_path):
     monkeypatch.setattr(queue, "queue_root", lambda: tmp_path)
     clock = [False]

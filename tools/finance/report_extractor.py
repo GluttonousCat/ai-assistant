@@ -64,8 +64,12 @@ class ReportExtractor:
     # ---------- Per-format implementations ----------
     def _extract_pdf(self, path: str) -> str:
         # All PDF primitives go through tools/pdf (fitz -> pdfplumber -> pypdf fallback chain)
-        from tools.pdf import extract_text
-        return extract_text(path)
+        from tools.pdf import has_body_text
+        from tools.pdf.text import extract_text_pages
+
+        pages = extract_text_pages(path)
+        # A text layer made only of a watermark repeated on every page leaves a scanned file without text.
+        return "\n".join(pages) if has_body_text(pages) else ""
 
     def pdf_pages(self, path: str, *, layout: bool = True) -> list[str]:
         """Read cleaned text by physical PDF page, preserving empty slots."""

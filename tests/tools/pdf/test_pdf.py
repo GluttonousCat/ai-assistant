@@ -6,7 +6,7 @@ import pytest
 
 fitz = pytest.importorskip("fitz")
 
-from tools.pdf import (extract_text, extract_tables, is_image_pdf,
+from tools.pdf import (extract_text, extract_tables, has_body_text, is_image_pdf,
                        is_pdf_file, render_pages_png)
 
 
@@ -81,6 +81,25 @@ def test_is_image_pdf_false_for_text(tmp_path):
     p = tmp_path / "t.pdf"
     _make_text_pdf(p)
     assert is_image_pdf(str(p)) is False
+
+
+def test_has_body_text_ignores_a_stamp_repeated_on_pages():
+    stamp = "知识星球：猫哥的研报圈"
+    assert has_body_text([stamp] * 5) is False
+    assert has_body_text(["AHOEWGp5oUeWcW7NbPaQtRmMtRsMjMmNmNkPpNnN9PpOqPvPrRqMNZrRqM", *([stamp] * 5)]) is False
+    assert has_body_text([stamp, "正文" * 60]) is True   # one real page is enough
+    assert has_body_text([stamp * 20]) is True           # a single page has nothing to compare with
+    assert has_body_text(["", ""]) is False
+
+
+def test_is_image_pdf_true_for_stamp_only_text_layer(tmp_path):
+    p = tmp_path / "stamped.pdf"
+    _make_image_pdf(p)
+    with fitz.open(p) as doc:
+        for page in doc:
+            page.insert_text((72, 96), "知识星球：猫哥的研报圈", fontname="china-s")
+        doc.saveIncr()
+    assert is_image_pdf(str(p)) is True
 
 
 def test_render_pages_png(tmp_path):

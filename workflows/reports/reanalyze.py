@@ -1,4 +1,5 @@
-"""Preview or upgrade a bounded set of previously analyzed report attachments."""
+"""Preview or upgrade a bounded set of previously analyzed report attachments,
+or send back to OCR the ones that were saved without a readable body."""
 
 import argparse
 from pathlib import Path
@@ -36,6 +37,20 @@ def candidates(limit, before_id=None, report_id=None):
             return selected, None
 
 
+def unread(limit):
+    """Analyzed attachments whose PDF has no text of its own and no OCR result; OCR has to come first."""
+    from tools.pdf import has_body_text
+    from tools.pdf.text import extract_text_pages
+
+    selected = []
+    for row in report_analysis.extracted_attachments():
+        if Path(row["file_path"]).is_file() and not has_body_text(extract_text_pages(row["file_path"])):
+            selected.append((row["report_id"], row["title"]))
+            if len(selected) == limit:
+                break
+    return selected
+
+
 def upgrade(report_id):
     context = ReportSkill()(SkillContext(params={
         "mode": "extract", "report_id": report_id, "upgrade_only": True,
@@ -58,23 +73,33 @@ def main(argv=None):
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--before-id", type=int, help="按 ID 降序，从该 ID 之前续查")
     scope.add_argument("--report-id", type=int, help="仅预览或重试该篇历史研报")
-    parser.add_argument("--apply", action="store_true", help="逐篇提交闲时升级任务")
+    scope.add_argument("--unread", action="store_true",
+                       help="改选正文没有可读文本却已保存分析结果的研报，先重新识别正文")
+    parser.add_argument("--apply", action="store_true", help="逐篇提交闲时任务")
     args = parser.parse_args(argv)
     if not 1 <= args.limit <= 50 or any(x is not None and x <= 0 for x in (args.report_id, args.before_id)):
         parser.error("limit 须为 1–50，ID 须为正整数")
     get_config()
-    selected, cursor = candidates(args.limit, args.before_id, args.report_id)
-    print(f"{'执行升级' if args.apply else '只读预览'} · 候选 {len(selected)} 篇")
+    if args.unread:
+        job, cursor = "report_ocr", None
+        selected = [(rid, title, "正文不可读") for rid, title in unread(args.limit)]
+    else:
+        job = "report_upgrade"
+        selected, cursor = candidates(args.limit, args.before_id, args.report_id)
+        selected = [(rid, title, f"{'早期版本' if not version else f'v{version}'} → v{ANALYSIS_VERSION}")
+                    for rid, title, version in selected]
+    print(f"{'执行' if args.apply else '只读预览'} {job} · 候选 {len(selected)} 篇")
     failed = []
-    for rid, title, version in selected:
-        print(f"#{rid} · {'早期版本' if not version else f'v{version}'} → v{ANALYSIS_VERSION} · {title}", flush=True)
+    for rid, title, note in selected:
+        print(f"#{rid} · {note} · {title}", flush=True)
         if args.apply:
             try:
-                enqueue("report_upgrade", report_id=rid)
+                enqueue(job, report_id=rid)
                 print(f"#{rid} 已排队", flush=True)
             except Exception as exc:
-                logger.exception("历史研报 #%s 升级失败", rid)
-                print(f"#{rid} 升级失败 · {exc} · 可用 --report-id {rid} --apply 重试", flush=True)
+                logger.exception("历史研报 #%s 提交失败", rid)
+                retry = "--unread" if args.unread else f"--report-id {rid}"
+                print(f"#{rid} 提交失败 · {exc} · 可用 {retry} --apply 重试", flush=True)
                 failed.append(rid)
     if cursor:
         print(f"继续向前查询使用 --before-id {cursor}")

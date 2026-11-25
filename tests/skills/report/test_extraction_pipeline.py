@@ -314,3 +314,23 @@ def test_ocr_page_markers_preserve_gaps_and_physical_page_numbers(tmp_path, monk
     assert document.page_count == 12
     assert [segment.page for segment in document.segments] == [1, 3]
     assert document.missing_pages == (2, *range(4, 13))
+
+
+def test_watermark_text_layer_routes_the_attachment_to_ocr(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from skills.report.document import load_document
+
+    path = tmp_path / "scan.pdf"
+    path.touch()
+    stamp = "知识星球：猫哥的研报圈"
+    pages = [f"AHOEWGp5oUeWcW7NbPaQtRmMtRsMjMmNmNkPpNnN9PpOqPvPrRqMNZrRqM\n{stamp}", *([stamp] * 3)]
+    monkeypatch.setattr(
+        "skills.report.document.get_extractor",
+        lambda: SimpleNamespace(pdf_pages=lambda path, layout=True: pages),
+    )
+    document = load_document({
+        "file_path": str(path), "source": "zsxq_file", "extraction_status": "extracted",
+        "content_text": "\n".join(pages),
+    })
+    assert document.segments == []
+    assert (document.source, document.page_count, document.missing_pages) == ("pdf_ocr", 4, (1, 2, 3, 4))
