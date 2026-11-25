@@ -78,6 +78,16 @@ def test_round_retries_failed_downloads_ahead_of_the_pending_backlog(monkeypatch
     monkeypatch.setattr("workflows.reports.sync.ZSXQ2PGSync", Mock())
     fetch.run_once("g", max_fetch=15, crawl_topics=False)
     assert calls == ["requeue", ("retry", 1)]
+    calls.clear()
+    fetch.run_once("g", max_fetch=0, crawl_topics=False)
+    assert calls == ["requeue"]             # replaced files are still repaired when nothing is downloaded
+
+
+def test_scheduled_round_only_discovers_files(monkeypatch):
+    run = Mock(return_value={"pg_sync": "ok"})
+    monkeypatch.setattr(fetch, "run_once", run)
+    assert "error" not in scheduler.ZSXQScheduleScheduler()._run_round(12)
+    assert run.call_args.kwargs["max_fetch"] == 0      # every download belongs to the all-day downloader
 
 
 def test_queue_survives_cutoff_and_repeated_submission(monkeypatch, tmp_path):

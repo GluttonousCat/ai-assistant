@@ -41,8 +41,9 @@ class ZSXQScheduleScheduler(ScheduledTask):
         group = get_config().zsxq_group_id
         if not group:
             return {"error": "未配置 ZSXQ_GROUP_ID"}
-        task_progress("抓取研报、下载并登记待分析附件")
-        fetch = run_once(str(group), max_fetch=15, max_pages=10, crawl_topics=True)
+        # The round only discovers files; the all-day downloader owns every download.
+        task_progress("抓取话题、更新文件清单")
+        fetch = run_once(str(group), max_fetch=0, max_pages=10, crawl_topics=True)
         self.last_run = local_time()
         self.last_result = {"hour": hour, "fetch": fetch}
         topics, files = fetch.get("topics", {}), fetch.get("collect", {})

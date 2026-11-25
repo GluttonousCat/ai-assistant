@@ -221,7 +221,7 @@ text = get_extractor().extract("path/to/report.pdf")
 - **调度时点**: 默认每天北京时间 **0 点与 12 点** 各跑一轮 (`config.yaml` → `zsxq_schedule.run_hours`, 可改)
 - 启动补跑: 重启后检查最近一轮的回执, 未完成则补跑一轮
 - **全天下载**: `ZSXQDownloadScheduler` 每隔 `zsxq.download_interval_sec` (默认 180 秒) 下载一篇, 到期的失败重试优先, 其次是最新的待下载文件。它与轮次共用 `report-round.lock`, 轮次运行期间让行; 失败后的等待逐次翻倍 (上限 1 小时), 待下载队列为空时每分钟查看一次
-- 每轮流程: 爬话题 → 收集文件清单 → 重试到期的失败下载 (至多 3 个) → 下载新文件 (默认每轮 15 个) → 逐篇同步 PG 并登记闲时解析
+- 每轮流程: 爬话题 → 收集文件清单 → 把文件已被替换的完成记录标回失败 → 补齐入库。轮次本身不下载, 所有下载由全天下载器完成 (`python -m workflows.reports.fetch --max-fetch N` 手动运行时除外)
 - 幂等: 话题/文件按 ID 查重, PG 同步断点续传, LLM 提取按 analysis_status
 
 调度器每轮复用 `daily_fetch_zxsq.run_once`:
@@ -384,7 +384,7 @@ curl "http://localhost:9001/reports"  # See the group API.
 附件 JSON 只有 `file` 字段时，`import_topic_files` 会抓 `file.download_url`/`file.url`；实在没有则需从 `get_download_url()` API 补。
 
 ### Q: 扫描版 PDF 提取不出文本怎么办？
-图片型 PDF（包括文本层里只有水印的）在闲时窗口走视觉 OCR，每册识别前 10 页，带页码写回正文后自动接续分析。已保存了分析结果但原件没有可读文本的研报，用 `python -m workflows.reports.reanalyze --unread` 预览，加 `--limit N --apply` 重新排队。
+图片型 PDF（包括文本层里只有水印的）在闲时窗口走视觉 OCR，整册逐页识别，带页码写回正文后自动接续分析。已保存了分析结果但原件没有可读文本的研报，用 `python -m workflows.reports.reanalyze --unread` 预览，加 `--limit N --apply` 重新排队。
 
 ### Q: 下载失败的文件还会再试吗？
 会。失败后按 1 小时、12 小时、1 天、2 天、4 天、7 天的间隔退避重试，7 天封顶，不再有次数上限；每轮最多重试 3 个。失败记录一直留在 `files` 表里，`last_error` 是最后一次失败的原因：

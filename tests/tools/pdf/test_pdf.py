@@ -7,7 +7,7 @@ import pytest
 fitz = pytest.importorskip("fitz")
 
 from tools.pdf import (extract_text, extract_tables, has_body_text, is_image_pdf,
-                       is_pdf_file, render_pages_png)
+                       is_pdf_file, page_count, render_pages_png)
 
 
 # ---------- fixture factories ----------
@@ -105,9 +105,11 @@ def test_is_image_pdf_true_for_stamp_only_text_layer(tmp_path):
 def test_render_pages_png(tmp_path):
     p = tmp_path / "t.pdf"
     _make_text_pdf(p, pages=3)
-    pages = render_pages_png(str(p), max_pages=2, dpi=72)
+    pages = list(render_pages_png(str(p), max_pages=2, dpi=72))
     assert [no for no, _ in pages] == [1, 2]
     assert all(len(b64) > 100 for _, b64 in pages)
+    assert [no for no, _ in render_pages_png(str(p), max_pages=None, dpi=72)] == [1, 2, 3]
+    assert page_count(str(p)) == 3 and page_count(str(tmp_path / "missing.pdf")) == 0
 
 
 # ---------- tables ----------

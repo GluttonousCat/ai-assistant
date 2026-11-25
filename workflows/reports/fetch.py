@@ -88,6 +88,7 @@ def run_once(
             task_progress(warning=f"话题抓取失败: {e}")
 
     dl = FileDownloader(cookie, str(group_id))
+    dl.requeue_replaced()
 
     # 1. Collect the file list
     if not download_only_files:
@@ -101,7 +102,6 @@ def run_once(
     result["pending_before"] = pending_before
 
     if max_fetch > 0:
-        dl.requeue_replaced()
         # Failed downloads are retried here rather than queued behind the pending backlog.
         for _ in range(3):
             stats = dl.download_retry(limit=1)

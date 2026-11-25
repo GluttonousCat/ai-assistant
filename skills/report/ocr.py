@@ -38,7 +38,7 @@ def process_ocr(report_id):
         report_text.mark_ocr_pending(report_id)
         task_progress(f"研报 #{report_id} 正在进行视觉 OCR")
         try:
-            text = ocr_pdf(path, prompt=VISION_OCR_PROMPT, max_pages=10,
+            text = ocr_pdf(path, prompt=VISION_OCR_PROMPT, max_pages=None,
                            vision_llm=get_vision_llm(), page_markers=True)
         except OffPeakEnded:
             raise

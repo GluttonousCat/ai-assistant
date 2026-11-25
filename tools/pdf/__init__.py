@@ -7,7 +7,8 @@ Capabilities (see each module for full signatures):
     has_body_text(pages)          whether any page has text beyond a stamp repeated across pages
     is_pdf_file(path)             %PDF magic-number check
     is_image_pdf(path)            image-based/scanned detection (no text of its own + image per page)
-    render_pages_png(path, ...)   render pages as base64 PNG
+    page_count(path)              number of pages (0 when unreadable)
+    render_pages_png(path, ...)   yield pages one at a time as base64 PNG (max_pages=None: whole document)
     ocr_pdf(path, prompt, vision_llm, ...)   whole-document vision OCR (prompt/vision client are required)
     ocr_page_png(b64, prompt, vision_llm)    single-page vision OCR
     extract_tables(path, ...)     pdfplumber table extraction
@@ -21,10 +22,10 @@ Boundary convention: no domain knowledge ever enters this layer —
     - annual-report section slicing → skills/content/annual_report.py
 """
 from tools.pdf.text import extract_text, has_body_text, is_pdf_file
-from tools.pdf.render import is_image_pdf, render_pages_png
+from tools.pdf.render import is_image_pdf, page_count, render_pages_png
 from tools.pdf.ocr import ocr_page_png, ocr_pdf
 from tools.pdf.tables import extract_tables
 from tools.pdf.markdown import to_markdown
 
-__all__ = ["extract_text", "has_body_text", "is_pdf_file", "is_image_pdf",
+__all__ = ["extract_text", "has_body_text", "is_pdf_file", "is_image_pdf", "page_count",
            "render_pages_png", "ocr_page_png", "ocr_pdf", "extract_tables"]

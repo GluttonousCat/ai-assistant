@@ -42,5 +42,7 @@ def test_ocr_is_resumable_and_preview_text_is_not_a_source(monkeypatch, tmp_path
     else:
         ocr.process_ocr.__wrapped__(7)
     assert reader.called == (outcome != "resumed")
+    if reader.called:
+        assert reader.call_args.kwargs["max_pages"] is None      # the whole document, not its first pages
     assert failed.called == (outcome in ("error", "empty"))
     assert analyze.called == (outcome in ("saved", "resumed"))
