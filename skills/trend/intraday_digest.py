@@ -108,9 +108,7 @@ def render(report, *, previous_minimum=MIN_CANDIDATE_SCORE, previous=(), charts=
     unknown = sum(not row.get("scan_verified") for row in active)
     headline = "午间 60F 简报"
     version = screen_version_label(report.get("strategy_version"))
-    observation = report.get("observation_version")
-    revision = f"盘中观察 {screen_version_label(observation)}　·　来源策略 {version}" if observation else f"本轮筛选 {version}"
-    cutoff = f"{revision}　·　60F 截至 {report['as_of'][:16]}　·　日 K 截至 {report['daily_as_of'][:16]}"
+    cutoff = f"本轮筛选 {version}　·　60F 截至 {report['as_of'][:16]}　·　日 K 截至 {report['daily_as_of'][:16]}"
     summary = f"上午 {len(changes)} 只发生变化。"
     summary += f"历史跟踪名单早盘移出 {len(retired)} 只。" if retired else "没有标的移出历史跟踪名单。"
     lead = _round_summary(changes)

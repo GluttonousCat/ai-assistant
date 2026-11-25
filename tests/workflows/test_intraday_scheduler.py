@@ -1,7 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
 import threading
-from types import SimpleNamespace
 
 import pytest
 
@@ -145,26 +144,6 @@ def test_publishing_an_older_slot_does_not_replace_latest(isolated):
     assert repo.read_report()["as_of"] == "2026-11-17 15:00:00"
 
 
-def test_v12_ignores_old_latest_rounds_and_scheduler_receipts(tmp_path, monkeypatch):
-    monkeypatch.setattr(repo, "get_config", lambda: SimpleNamespace(root_dir=tmp_path))
-    old = tmp_path / "output" / "market" / "intraday_watch"
-    run_id = "2026-11-17_1500"
-    cutoff = "2026-11-17 15:00:00"
-    report = {"run_id": run_id, "as_of": cutoff}
-    write_json(old / "latest.json", report)
-    write_json(old / run_id / "report.json", report)
-    write_json(old / "scheduler.json", {"status": "complete"})
-    assert repo.root().parent == old
-    assert repo.read_report() is None
-    assert repo.read_report(run_id) is None
-    assert repo.scheduler_state() == {}
-    assert not repo.reconcile_publication(run_id, cutoff)
-    current = {**report, "observation_version": repo.OBSERVATION_VERSION}
-    write_json(repo.root() / run_id / "report.json", current)
-    assert repo.reconcile_publication(run_id, cutoff)
-    assert repo.read_report() == current
-
-
 def test_publication_check_reads_unchanged_reports_once_and_observes_replacements(isolated, monkeypatch):
     run_id = "2026-11-17_1500"
     cutoff = "2026-11-17 15:00:00"
@@ -218,6 +197,7 @@ def test_after_eod_start_selects_prior_daily_snapshot(tmp_path, monkeypatch):
 
 
 def test_scan_requires_full_universe_and_successful_followup_before_publish(tmp_path, monkeypatch):
+    from types import SimpleNamespace
     from workflows.market import scan_intraday as scan
 
     folder = tmp_path / "output/market/intraday_watch/2026-11-17_1130"
@@ -225,7 +205,7 @@ def test_scan_requires_full_universe_and_successful_followup_before_publish(tmp_
     manifest = {"limited": True, "snapshot_run_id": "prior", "universe": [member]}
     write_json(folder / "collection.json", manifest)
     write_json(folder / "audit.json", {"total": 1, "complete": 1, "failed": []})
-    monkeypatch.setattr(scan, "root", lambda: folder.parent)
+    monkeypatch.setattr(scan, "get_config", lambda: SimpleNamespace(root_dir=tmp_path))
     with pytest.raises(ValueError, match="限量"):
         scan.run.__wrapped__("2026-11-17")
     write_json(folder / "collection.json", {**manifest, "limited": False})

@@ -5,11 +5,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from html import escape
 import json
+from pathlib import Path
 import time
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from core.config import get_config
 from core.local_state import read_json, write_json, file_lock
 from core.logger import get_logger
 from core.observability import observed, task_progress
@@ -25,7 +27,7 @@ from skills.trend.digest import export_csv
 from skills.trend.mtf import MtfConfig, minute_context
 from skills.trend.parent_context import annotate_chart
 from skills.trend.episode_support import market_timestamp
-from storage.repositories.intraday_watch import OBSERVATION_VERSION, publish_report, root
+from storage.repositories.intraday_watch import publish_report
 from tools.market.chart_image import render_pair
 from tools.kline.calendar import get_last_trading_day
 from tools.market.trend_data import intraday_report, load_dashboard, scan_inputs, scan_daily_inputs, adjust_prices
@@ -113,8 +115,9 @@ def make_chart(row, snapshot, cutoff, daily_cutoff, folder):
 def run(day, clock="11:30", wait=False, render_static=False):
     if clock not in SLOTS:
         raise ValueError("不支持的60F截止时点")
+    cfg = get_config()
     task_progress(f"准备扫描 {day} {clock} 的60F趋势")
-    folder = root() / f"{day}_{clock.replace(':', '')}"
+    folder = Path(cfg.root_dir) / "output" / "market" / "intraday_watch" / f"{day}_{clock.replace(':', '')}"
     if wait:
         deadline = time.monotonic() + 1800
         while not (folder / "audit.json").is_file():
@@ -174,7 +177,6 @@ def run(day, clock="11:30", wait=False, render_static=False):
             "created_at": datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(), "source": "akshare-sina",
             "source_snapshot_run_id": snapshot["run_id"], "collection_snapshot_run_id": manifest["snapshot_run_id"],
             "config": snapshot["metadata"]["config"],
-            "observation_version": OBSERVATION_VERSION,
             "strategy_version": snapshot.get("version"),
             "score_scale": 100 if resonance else 80,
             "market_breadth": breadth,

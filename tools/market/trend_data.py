@@ -64,8 +64,8 @@ def intraday_report(run_id=None):
 
 
 def intraday_schedule():
-    from storage.repositories.intraday_watch import OBSERVATION_VERSION, scheduler_state
-    return {"observation_version": OBSERVATION_VERSION, **scheduler_state()}
+    from storage.repositories.intraday_watch import scheduler_state
+    return scheduler_state()
 
 
 def refresh_freshness(snapshot=None):
