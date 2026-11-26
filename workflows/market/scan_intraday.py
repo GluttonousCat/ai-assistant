@@ -1,7 +1,7 @@
 """Rank a collected closed prefix; official EOD scans and email state stay intact."""
 import argparse
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from html import escape
 import json
@@ -58,6 +58,7 @@ def _previous_rounds(day, clock, config):
 
 
 def batch(members, start, cutoff, daily_cutoff, config):
+    get_config()  # spawned workers start with an empty config
     codes = [m["ts_code"] for m in members]
     minute = scan_inputs(codes, start, cutoff)
     daily = scan_daily_inputs(codes, start, daily_cutoff)
@@ -141,7 +142,8 @@ def run(day, clock="11:30", wait=False, render_static=False):
         bad = {r["ts_code"] for r in audit["failed"]}
         members = [m for m in manifest["universe"] if m["ts_code"] not in bad]
         results = []
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        # observe() is pure CPU, so threads serialize on the GIL; batches run in processes.
+        with ProcessPoolExecutor(max_workers=6) as pool:
             futures = [pool.submit(batch, members[i:i+50], snapshot["metadata"]["start"], cutoff, daily_cutoff, snapshot["metadata"]["config"]) for i in range(0, len(members), 50)]
             for future in as_completed(futures):
                 results.extend(future.result())

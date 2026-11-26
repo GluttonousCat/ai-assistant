@@ -197,6 +197,7 @@ def test_after_eod_start_selects_prior_daily_snapshot(tmp_path, monkeypatch):
 
 
 def test_scan_requires_full_universe_and_successful_followup_before_publish(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
     from types import SimpleNamespace
     from workflows.market import scan_intraday as scan
 
@@ -211,6 +212,8 @@ def test_scan_requires_full_universe_and_successful_followup_before_publish(tmp_
     write_json(folder / "collection.json", {**manifest, "limited": False})
     monkeypatch.setattr(scan, "load_dashboard", lambda *a: {"metadata": {"start": "2026-01-01", "config": {}},
                                                             "run_id": "prior", "as_of": "2026-11-16 15:00:00"})
+    # A monkeypatched batch cannot be pickled into a spawned worker.
+    monkeypatch.setattr(scan, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(scan, "batch", lambda *a: [{**member, "status": "filtered"}])
     monkeypatch.setattr(scan, "intraday_report", lambda run_id: None)
     monkeypatch.setattr(scan, "publish_report", lambda *a: pytest.fail("unreviewed report published"))
