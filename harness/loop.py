@@ -17,7 +17,9 @@ Event protocol (SSE, isomorphic with the old chain so the frontend works unchang
   stage     {stage:"tool", message:"调用 query_financials …"}   tool execution progress
   tool_call {tool, args, ok, elapsed_ms, rows}                   tool result metadata (new)
   data      {intent:"agent", tool, data, columns, rows}          tabular result (chart rendering)
-  delta     {text}                                               final answer chunks
+  delta     {text, replace?}                                     answer chunks, streamed as the model writes
+             replace: this chunk starts the answer over, dropping text a round streamed
+             before it went on to call tools (narration, not the answer)
 """
 from __future__ import annotations
 
@@ -73,6 +75,40 @@ def _fmt_tool_args(args: Dict[str, Any]) -> str:
     return ", ".join(parts)[:90]
 
 
+STREAM_BURST_S = 0.08   # streamed text is merged into bursts of this length (one SSE frame per burst)
+
+
+def _delta(sse: SseFormatter, holder: Dict[str, Any], text: str) -> str:
+    """Answer text; a pending reset turns the chunk into a `replace` (see the protocol above)."""
+    data = {"text": text}
+    if holder.pop("reset", None):
+        data["replace"] = True
+    return sse("delta", data)
+
+
+async def _streamed(call: Callable[[Callable[[str], None]], Any]) -> AsyncIterator[Any]:
+    """Run one streaming model call in a thread: yields merged text bursts, then the finished message."""
+    loop, pending = asyncio.get_running_loop(), asyncio.Queue()
+
+    def on_text(text: str) -> None:
+        loop.call_soon_threadsafe(pending.put_nowait, text)
+
+    task = asyncio.create_task(asyncio.to_thread(call, on_text))
+    task.add_done_callback(lambda _: pending.put_nowait(None))
+    while True:
+        parts = [await pending.get()]
+        deadline = loop.time() + STREAM_BURST_S
+        while parts[-1] is not None:
+            try:
+                parts.append(await asyncio.wait_for(pending.get(), max(0, deadline - loop.time())))
+            except asyncio.TimeoutError:
+                break
+        text = "".join(part for part in parts if part)
+        if text:
+            yield text
+        if parts[-1] is None:
+            yield task.result()
+            return
 
 
 async def _execute_batch(calls: List[tuple]) -> List[Dict[str, Any]]:
@@ -307,14 +343,31 @@ async def _decision_loop(llm, tools, messages: List[Dict[str, Any]],
     holder["final_text"] = ""
     holder["escalated"] = False
 
+    async def ask(**call):
+        """One model call: its text streams out as deltas, the finished message lands in holder["round"]."""
+        streamed, message = 0, None
+        async for piece in _streamed(lambda on_text: llm.stream_with_tools(messages, tools, on_text, **call)):
+            if isinstance(piece, str):
+                streamed += len(piece)
+                yield _delta(sse, holder, piece)
+            else:
+                message = piece
+        holder["round"] = (streamed, message)
+
     for round_no in range(1, max_rounds + 1):
         metrics.record("session_round", session_id=holder.get("session_id"),
                        round_no=round_no)
-        msg = await asyncio.to_thread(llm.invoke_with_tools, messages, tools)
-        tool_calls = getattr(msg, "tool_calls", None)
+        async for frame in ask():
+            yield frame
+        streamed, message = holder.pop("round")
+        tool_calls = getattr(message, "tool_calls", None)
         if not tool_calls:
-            holder["final_text"] = (msg.content or "").strip()
+            holder["final_text"] = (message.content or "").strip()
+            holder["answer_streamed"] = streamed > 0
             return
+
+        # The round went on to call tools, so anything it said first was narration, not the answer.
+        holder["reset"] = streamed > 0
 
         # ---- Parse this round's calls (escalate pseudo-tool intercepted first) ----
         batch = []          # [(tc, fname, fargs, env_or_None)]  None=pending execution
@@ -440,9 +493,11 @@ async def _decision_loop(llm, tools, messages: List[Dict[str, Any]],
             # Rounds exhausted: force a wrap-up (tools disabled, answer from data already gathered)
             messages.append({"role": "system", "content":
                              "已达工具调用轮数上限, 请立即基于已有信息给出最终中文回答。"})
-            msg = await asyncio.to_thread(
-                llm.invoke_with_tools, messages, tools, tool_choice="none")
-            holder["final_text"] = (msg.content or "").strip()
+            async for frame in ask(tool_choice="none"):
+                yield frame
+            streamed, message = holder.pop("round")
+            holder["final_text"] = (message.content or "").strip()
+            holder["answer_streamed"] = streamed > 0
 
 
 async def run_agent_stream(text: str, session_id: Optional[str],
@@ -524,14 +579,15 @@ async def run_agent_stream(text: str, session_id: Optional[str],
         if not final_text:
             final_text = ("抱歉, 本轮未能生成有效回答 (模型输出为空)。"
                           "请换一种问法或稍后重试。")
+            # The notice replaces any narration a tool round left on screen.
+            holder.update(reset=True, answer_streamed=False)
 
         session.append_assistant(session_id, final_text, tool_events)
         metrics.record("session_end", session_id=session_id, ok=True)
 
-        # Push the final answer in chunks (typewriter effect; decision rounds are non-streaming, so chunks are emitted here)
-        for i in range(0, len(final_text), 80):
-            yield sse_tee("delta", {"text": final_text[i:i + 80]})
-            await asyncio.sleep(0.02)
+        # The decision loop streams its final round; other paths hand over finished text.
+        if not holder.get("answer_streamed"):
+            yield _delta(sse_tee, holder, final_text)
 
     except Exception as e:  # noqa: BLE001 top-level catch-all, guarantees the error event is always emitted
         logger.error(f"Agent 循环异常: {e}", exc_info=True)
@@ -557,7 +613,13 @@ def run_agent(text: str, session_id: Optional[str] = None,
             pass
 
     asyncio.run(_run())
-    answer = "".join(e.get("text", "") for e in events if e["event"] == "delta")
+    answer, parts = "", []
+    for e in events:
+        if e["event"] == "delta":
+            if e.get("replace"):
+                parts = []
+            parts.append(e.get("text", ""))
+    answer = "".join(parts)
     # The fast lane emits no tool_call events (only data); reconstruct tool facts from data events
     tool_events = [e for e in events if e["event"] == "tool_call"]
     if not tool_events:

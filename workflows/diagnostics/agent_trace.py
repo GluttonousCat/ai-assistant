@@ -47,13 +47,13 @@ _real_get_agent_llm = llm_mod.get_agent_llm
 
 
 class _TracingLLM:
-    """Wrap LLMClient.invoke_with_tools, recording inputs/outputs round by round."""
+    """Wrap LLMClient.stream_with_tools, recording inputs/outputs round by round."""
 
     def __init__(self, inner):
         self._inner = inner
         self._round = 0
 
-    def invoke_with_tools(self, messages, tools):
+    def stream_with_tools(self, messages, tools, on_text):
         self._round += 1
         rec = {"round": self._round,
                "tools_offered": [t["function"]["name"] for t in tools],
@@ -72,7 +72,7 @@ class _TracingLLM:
             body = (m.get("content") or m.get("tool_calls") or "")[:200]
             print(f"  [{m['role']}] {body}")
         t0 = time.time()
-        msg = self._inner.invoke_with_tools(messages, tools)
+        msg = self._inner.stream_with_tools(messages, tools, on_text)
         rec["elapsed_ms"] = int((time.time() - t0) * 1000)
         rec["response"] = {
             "content": msg.content,

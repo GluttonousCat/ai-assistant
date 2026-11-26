@@ -28,9 +28,10 @@ Purpose -> scenario mapping (code selects by semantics, unaware of concrete mode
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, Iterator, List, Optional, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Union
 
 from openai import APIConnectionError, InternalServerError, OpenAI, RateLimitError
+from openai.types.chat import ChatCompletionMessage
 
 from core.config import get_config
 from core.metrics import record as metrics_record
@@ -113,18 +114,35 @@ class LLMClient:
                 break
             except Exception as e:
                 if not (background and attempt < _TRANSIENT_RETRIES and isinstance(e, _TRANSIENT)):
-                    metrics_record("llm", purpose=self.purpose, ok=False,
-                                   ms=int((time.time() - t0) * 1000))
+                    self._meter(t0, ok=False)
                     raise
                 time.sleep(min(60, 5 * 2 ** attempt))
                 attempt += 1
                 check_model_window()
         usage = getattr(response, "usage", None)
-        metrics_record("llm", purpose=self.purpose, ok=True,
+        if stream:
+            # A stream is metered at its end: usage and real latency are only known there.
+            return self._metered(response, t0)
+        self._meter(t0, usage)
+        return response
+
+    def _meter(self, t0: float, usage: Any = None, ok: bool = True) -> None:
+        metrics_record("llm", purpose=self.purpose, ok=ok,
                        ms=int((time.time() - t0) * 1000),
                        pt=getattr(usage, "prompt_tokens", 0) or 0,
                        ct=getattr(usage, "completion_tokens", 0) or 0)
-        return response
+
+    def _metered(self, response, t0: float):
+        """Iterate a response stream and meter it once it ends; usage rides on the last chunk."""
+        usage = None
+        try:
+            for chunk in response:
+                usage = getattr(chunk, "usage", None) or usage
+                yield chunk
+        except BaseException:
+            self._meter(t0, usage, ok=False)
+            raise
+        self._meter(t0, usage)
 
     def invoke(self, input_data: Union[str, MessageList], **kwargs) -> str:
         """Synchronous call, returns text."""
@@ -132,17 +150,32 @@ class LLMClient:
         response = self._tracked(stream=False, messages=messages, **kwargs)
         return response.choices[0].message.content or ""
 
-    def invoke_with_tools(self, messages: MessageList, tools: List[Dict],
-                          tool_choice: str = "auto", **kwargs):
-        """function-calling invocation: returns the full assistant message (content + tool_calls).
+    def stream_with_tools(self, messages: MessageList, tools: List[Dict],
+                          on_text: Callable[[str], None], **kwargs) -> ChatCompletionMessage:
+        """Streaming function-calling call: text deltas reach on_text as they arrive; returns the finished message.
 
-        Used by the Agent loop (deepseek OpenAI-compatible):
-        - message.tool_calls: List[{id, function:{name, arguments}}] or None
-        - message.content: final answer text when no tool was called
+        stream_options matters: without it a provider sends no usage for a stream.
         """
-        response = self._tracked(stream=False, messages=messages, tools=tools,
-                                 tool_choice=tool_choice, **kwargs)
-        return response.choices[0].message
+        text, calls = [], {}
+        for chunk in self._tracked(stream=True, messages=messages, tools=tools,
+                                   stream_options={"include_usage": True}, **kwargs):
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta.content:
+                text.append(delta.content)
+                on_text(delta.content)
+            for call in delta.tool_calls or ():
+                # A call's id and name come once, its arguments arrive as fragments.
+                part = calls.setdefault(call.index, {"id": call.id, "name": "", "arguments": ""})
+                part["id"] = call.id or part["id"]
+                part["name"] += getattr(call.function, "name", None) or ""
+                part["arguments"] += getattr(call.function, "arguments", None) or ""
+        return ChatCompletionMessage.model_validate({
+            "role": "assistant", "content": "".join(text) or None,
+            "tool_calls": [{"id": part["id"], "type": "function",
+                            "function": {"name": part["name"], "arguments": part["arguments"]}}
+                           for _, part in sorted(calls.items())] or None})
 
     def stream(self, input_data: Union[str, MessageList], **kwargs) -> Iterator[str]:
         """Streaming call, yields text chunks (reasoning blocks of thinking models are skipped automatically; body text only)."""

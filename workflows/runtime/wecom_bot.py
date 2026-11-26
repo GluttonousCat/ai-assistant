@@ -238,6 +238,8 @@ class WecomBotBridge:
                     break
                 event, data = json.loads(raw)
                 if event == "delta":
+                    if data.get("replace"):
+                        parts.clear()
                     parts.append(str(data.get("text") or ""))
                 elif event == "stage":
                     status = str(data.get("message") or data.get("stage") or "处理中")

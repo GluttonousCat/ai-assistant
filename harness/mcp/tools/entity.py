@@ -350,6 +350,8 @@ def get_session_history(limit: int = 5, keyword: str = "") -> Dict[str, Any]:
                     ts = (ev.get("ts") or "")[:19]
                     user_q = str(payload.get("input", ""))[:120]
                 elif et == "delta" and payload.get("text"):
+                    if payload.get("replace"):
+                        answer = []
                     answer.append(payload["text"])
                 elif et == "error":
                     answer.append(f"[错误] {payload.get('message', '')}")

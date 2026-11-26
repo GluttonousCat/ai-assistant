@@ -272,7 +272,7 @@ export default function AgentChat() {
           }))
         } else if (ev.type === 'delta') {
           updateLast((msg) => ({
-            ...msg, text: msg.text + ev.text, stage: '',
+            ...msg, text: ev.replace ? ev.text : msg.text + ev.text, stage: '',
             stages: msg.stage && msg.stages?.length
               ? msg.stages.map((s, j) => ({ ...s, ok: j < msg.stages.length - 1 }))
               : msg.stages,

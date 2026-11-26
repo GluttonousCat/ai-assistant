@@ -311,8 +311,9 @@ def test_parallel_report_reads_charge_one_batch_and_keep_call_ids(monkeypatch):
     monkeypatch.setattr(loop, "MAX_SAME_TOOL_CALLS", 2)
     monkeypatch.setattr(loop, "MAX_REPORT_BATCH_SIZE", 5)
     groups = [[1, 2, 3, 4, 5, 6], [7], [8]]
-    def invoke(messages, tools):
+    def stream_with_tools(messages, tools, on_text):
         if not groups:
+            on_text("完成")
             return SimpleNamespace(content="完成", tool_calls=[])
         calls = [SimpleNamespace(id=f"id-{rid}", function=SimpleNamespace(
             name="read_report", arguments=json.dumps({"report_id": rid}))) for rid in groups.pop(0)]
@@ -330,12 +331,14 @@ def test_parallel_report_reads_charge_one_batch_and_keep_call_ids(monkeypatch):
                 await asyncio.wait_for(first_batch.wait(), 2)
             return {"ok": rid != 2, "tool": name, "data": {"id": rid}}
         monkeypatch.setattr(loop, "_run_tool", read)
-        messages = []
+        messages, events = [], []
         holder = {}
-        async for _ in loop._decision_loop(SimpleNamespace(invoke_with_tools=invoke),
-                [{"function": {"name": "read_report"}}], messages, lambda *_: "", holder):
+        async for _ in loop._decision_loop(SimpleNamespace(stream_with_tools=stream_with_tools),
+                [{"function": {"name": "read_report"}}], messages,
+                lambda event, data: events.append((event, data)) or "", holder):
             pass
         assert holder["final_text"] == "完成"
+        assert [data["text"] for event, data in events if event == "delta"] == ["完成"]
         return messages
 
     messages = asyncio.run(run())
@@ -345,3 +348,76 @@ def test_parallel_report_reads_charge_one_batch_and_keep_call_ids(monkeypatch):
     responses = [m for m in messages if m["role"] == "tool"]
     assert [m["tool_call_id"] for m in responses] == [c["id"] for batch in batches for c in batch]
     assert [json.loads(m["content"])["ok"] for m in responses] == [True, False, True, True, True, False, True, False]
+
+
+# ---------- Streaming rounds ----------
+
+
+def test_decision_loop_streams_the_answer_and_replaces_narration_before_tool_calls(monkeypatch):
+    """A round may talk before it calls tools: that narration streams first, the real answer then replaces it."""
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from harness import loop
+
+    rounds = [("我先查一下。", [{"report_id": 7}]), ("结论是好的。", None)]
+
+    def stream_with_tools(messages, tools, on_text):
+        text, calls = rounds.pop(0)
+        on_text(text[:3])
+        on_text(text[3:])                  # two fragments inside one burst window
+        return SimpleNamespace(content=text, tool_calls=[
+            SimpleNamespace(id=f"id-{c['report_id']}", function=SimpleNamespace(
+                name="read_report", arguments=json.dumps(c))) for c in calls or []])
+
+    async def read(name, args):
+        return {"ok": True, "tool": name, "data": {"id": args["report_id"]}}
+
+    monkeypatch.setattr(loop, "_run_tool", read)
+    events = []
+
+    async def run():
+        holder = {}
+        async for _ in loop._decision_loop(SimpleNamespace(stream_with_tools=stream_with_tools),
+                [{"function": {"name": "read_report"}}], [],
+                lambda event, data: events.append((event, data)) or "", holder):
+            pass
+        return holder
+
+    holder = asyncio.run(run())
+    assert [data for event, data in events if event == "delta"] == [
+        {"text": "我先查一下。"}, {"text": "结论是好的。", "replace": True}]
+    assert [event for event, _ in events] == ["delta", "stage", "tool_call", "delta"]
+    assert holder["final_text"] == "结论是好的。" and holder["answer_streamed"] is True
+
+
+def test_streamed_merges_text_into_bursts_and_returns_the_message():
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    from harness import loop
+
+    def call(on_text):
+        on_text("a")
+        time.sleep(0.2)                   # longer than one burst window
+        on_text("b")
+        on_text("c")
+        return SimpleNamespace(content="abc", tool_calls=[])
+
+    async def collect():
+        return [piece async for piece in loop._streamed(call)]
+
+    pieces = asyncio.run(collect())
+    assert pieces[:2] == ["a", "bc"] and pieces[2].content == "abc" and len(pieces) == 3
+
+
+def test_run_agent_keeps_only_the_replaced_answer(monkeypatch):
+    from harness import loop as loop_mod
+
+    async def stream(text, session_id, sse, fast_lane=None):
+        sse("delta", {"text": "旧"})
+        sse("delta", {"text": "新", "replace": True})
+        yield ""
+
+    monkeypatch.setattr(loop_mod, "run_agent_stream", stream)
+    assert loop_mod.run_agent("问题")["answer"] == "新"

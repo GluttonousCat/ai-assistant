@@ -1,7 +1,7 @@
 # 问答（Agent Chat）设计文档
 
 > Alpha Finance Radar 平台 · 智能问答子系统
-> 更新：2026-11-20（输入、流式阅读与会话切换）
+> 更新：2026-11-26（决策轮真流式）
 
 ## 一、系统设计
 
@@ -29,7 +29,7 @@
 | `stage` | `{stage, message}` | 阶段进展（意图识别/工具调用/升级接管…），UI 显示进度气泡 |
 | `tool_call` | `{tool, args, ok, elapsed_ms, rows}` | 工具结果元信息（Agent 循环新增） |
 | `data`  | `{intent, tool, data, columns, sql, rows}` | 结构化查询结果（表格一次性下发） |
-| `delta` | `{text}` | 最终回答文本块（多次，打字机效果） |
+| `delta` | `{text, replace?}` | 回答文本，随模型生成实时下发；`replace:true` 时以本块替换已有文本 |
 | `done`  | `{}` | 结束 |
 | `error` | `{message}` | 失败 |
 
@@ -40,7 +40,7 @@
 | `web/src/chat/AgentChat.jsx` | 对话 UI：消息流、类型徽章、阶段气泡、结果呈现路由（图表/表格）、示例问题 |
 | `web/src/chat/ResultChart.jsx` | 结果可视化：`buildChartSpec` 形态识别 + 折线图(lightweight-charts)/柱状图(SVG)；共享展示工具（COL_LABELS/parseNum/compactNum/fmtDateCol） |
 | `web/src/platformApi.js agentStream()` | SSE 客户端：fetch + ReadableStream 手动解析 `event:`/`data:` 行 |
-| `api/agent_api.py /agent/stream` | SSE 服务端（决策轮非流式；最终回答按块下发） |
+| `api/agent_api.py /agent/stream` | SSE 服务端（决策轮流式；回答文本约 80 毫秒合并为一帧下发） |
 | `harness/loop.py` | Agent 主循环：快车道 → 域子Agent → 全工具循环 + 沙盒（详见 docs/agents/agent_loop.md） |
 | `harness/intent.py` | 分层意图识别（核心词规则 + LLM 兜底；快车道/子Agent 路由复用其 L1） |
 
@@ -152,6 +152,7 @@
 | 长回答需等 15-20s 才一次性出现 | 无流式实现 | 本轮整体实现 SSE（见 1.1），stage 提示进度、delta 打字机输出 | ✅ 本轮 |
 | SSE 经公网域名（Cloudflare Tunnel）是否正常 | — | 实测 71 个事件完整下发（3 stage + 1 data + 66 delta + 1 done），cloudflared 原生支持 SSE | ✅ 已验证 |
 | 前端逐字节读流导致中文乱码（验证期） | 测试脚本按单字节读把 UTF-8 多字节字符拆坏 | 属测试脚本问题；正式实现用 TextDecoder stream 模式，无此问题 | ✅ 非缺陷 |
+| Agent 回答要等整段生成完才出现，之后按 80 字模拟打字机 | 决策轮是非流式模型调用 | 2026-11-26 决策轮改真流式，文本边生成边下发；`delta` 带 `replace:true` 时前端替换已有文本。真实模型 3,072 字回答首个文本由 45.09s 提前到 33.94s（后端直调实测，见 docs/agents/agent_loop.md） | ✅ 2026-11-26 |
 
 ## 四、处理方案与后续规划
 

@@ -34,7 +34,7 @@ aibot_respond_msg (msgtype=stream, 内容刷新式) ──wss──> 企微同�
 | 问题 | 处理 |
 |------|------|
 | `run_agent_stream` import 写在 `_handle_message` 局部作用域, `_answer` 内 NameError | import 移入 `_answer`（首测即暴露, 已修） |
-| Agent 决策轮本身非流式, 企微"流式"观感不足 | 用 stage/tool_call 状态行即时刷新（"⏳ 调用工具 query_financials…"）, delta 到达后节流 1.5s 刷全量 |
+| Agent 决策轮本身非流式, 企微"流式"观感不足 | 用 stage/tool_call 状态行即时刷新（"⏳ 调用工具 query_financials…"）, delta 到达后节流 1.5s 刷全量。2026-11-26 决策轮改真流式后回答文本边生成边节流刷新; delta 带 `replace` 时清空已累积文本再续 |
 | 底层工具可能挂死导致流式超 6 分钟 | `wait_for(it.__anext__(), remain)` 逐事件超时, 330s 到点强制 finish |
 | 首跑 `errcode=853000 invalid bot_id or secret` | Secret 生成后配置页未保存生效; 用户重新保存后同凭证订阅成功 |
 | `websockets` 库 30s 心跳即被 1002 `incorrect masking` 杀死 | 企微网关应答帧带 MASK 位, 违反 RFC6455（服务器帧禁掩码）; 官方 Node `ws` 库宽容故无感 |

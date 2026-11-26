@@ -62,8 +62,10 @@ AgentChat.jsx (session_id 每页生成一次, 全程携带)
 | `stage` | `{stage:"tool", batch:轮号, batch_size:本轮调用数, message:"调用 query_financials(stocks=中际旭创)…"}` | 工具执行进度（步骤卡片）；batch>1 的步骤前端渲染为「⚡ 并行 ×N」分组 |
 | `tool_call` | `{tool, args, batch, ok, elapsed_ms, rows}` | 工具结果元信息（前端按 同轮+同名 匹配步骤补耗时/行数/失败标记） |
 | `data` | `{intent:"agent", tool, data, columns, rows}` | 表格型工具结果 → 图表渲染（多个时前端显示最后一个） |
-| `delta` | `{text}` | 最终回答 80 字符分块（打字机效果） |
+| `delta` | `{text, replace?}` | 回答文本，随模型生成实时下发（约 80 毫秒合并为一帧）；`replace:true` 表示从本块重新开始作答 |
 | `done` / `error` | `{}` / `{message}` | 同旧链路 |
+
+`replace` 的由来：一轮决策里模型可能先说一段话再调用工具，这段话会先以 `delta` 下发；该轮确认调用工具后，下一段回答的首个 `delta` 带 `replace:true`，接收方据此丢弃此前文本（AgentChat.jsx、企微桥接、`run_agent`、`get_session_history` 均已处理）。当前配置的模型在工具轮不输出正文，属于兜底路径。不经决策循环产生的回答（研报综述、空回答提示）仍一次性下发一个 `delta`。
 
 ### 1.4 关键文件
 
@@ -71,7 +73,7 @@ AgentChat.jsx (session_id 每页生成一次, 全程携带)
 |------|------|
 | `harness/loop.py` | Agent 主循环：系统提示词（口径知识/数据纪律/多轮规则）、沙盒参数、事件流 |
 | `harness/session.py` | 会话（对话历史完整轮配对注入，6 轮/6000 字符双限截断 + 股票槽位继承） |
-| `harness/llm.py` | 新增 `invoke_with_tools`（function-calling，返回完整 message） |
+| `harness/llm.py` | `stream_with_tools`：流式 function-calling，文本增量实时回调、工具调用增量拼接为完整 message；流式调用在结束时计量延迟与 token |
 | `api/finance.py` | 新端点 `POST /api/v1/agent/stream`（旧 `/query/stream` 已移除） |
 | `web/src/chat/AgentChat.jsx` | 切换到 agentStream + session_id + 🤖 徽章 + 工具步骤元信息 |
 | `harness/mcp/server.py` | stdio MCP 服务默认只读模式（`ALPHA_MCP_READ_ONLY=1`） |
@@ -105,11 +107,13 @@ AgentChat.jsx (session_id 每页生成一次, 全程携带)
 | 历史注入出现孤儿 assistant 消息（user,user,assistant,user） | `_turn_to_messages` 对 assistant 轮又附了一条 user 消息；倒序逐轮取会拆散 user/assistant 对 | 重写为**完整轮配对**（user+其 assistant），取最近 N 轮，字符双限截断 |
 | 底层扫描器 print 排名会污染 SSE/stdio 流 | range_trading 用 print 输出 | api 端点与 mcp server 均以 `redirect_stdout(stderr)` 包裹工具执行 |
 | `wait_for(to_thread)` 超时后线程仍在跑 | Python 线程不可杀 | 已知限制：超时即向 LLM 返回错误并继续对话，后台线程自行跑完不阻塞 |
+| 回答要等整段生成完才出现，之后 80 字一截模拟打字机；流式调用的 token 计量为 0 | 决策轮是非流式调用，拿到完整回答后才分块推送；用量只在响应对象上读取 | 2026-11-26 决策轮改真流式（含轮数耗尽后的强制收口轮）：文本增量按约 80 毫秒合帧下发，工具调用增量在 `stream_with_tools` 内拼接；请求显式带 `stream_options.include_usage`，流结束时计量 |
 
 ## 四、验证记录
 
 | 日期 | 内容 | 结果 |
 |------|------|------|
+| 2026-11-26 | 决策轮改真流式。真实模型冒烟（全工具循环）：长回答 3,072 字、5 轮模型调用、7 次工具，首个 `delta` 在 33.94s 到达、45.09s 结束，共 86 帧（约 7.7 帧/秒），此前需等到 45.09s 才出现文本；短回答（60 字、1 次工具）首个 `delta` 8.16s、结束 8.31s。两次均未触发 `replace`；用量随末块回传（提示 57,116 / 补全 6,457 token）。单元测试覆盖工具轮叙述后替换、合帧、工具调用增量拼接、流中断计入失败、企微桥接与调试入口对 `replace` 的处理 | ✅ |
 | 2026-09-08 | **子Agent 分域路由上线**：E2E ①chain 域 12 环节问题 1 次调用完成（修复前 9 连调）；②quant 域被问"形态×基本面"复合诉求 → 主动 escalate → 全工具接管完整研判（升级链路含 tool_call 事件可观测）；③全量评测回归 24/24 (100%)，路由零破坏 | ✅ |
 | 2026-09-08 | **工具选择优化后评测**：21 用例 24 轮全过（新增 identity 身份问句/单维度直达 2 用例）；工具调用对比：resolve_stock 9→1 次（仅剩为身份问句的正确用法），总调用 41→36（用例还多 2 个），覆盖 distinct 工具 12→14，报告 `evals/results/agent_eval_20260908_120747.json` | ✅ 100% |
 | 2026-09-08 | **Agent 评测基线（正式）**：19 用例 22 轮全过（query/compare/mainbiz/valuation/forecast/verify/risk/chain/alpha/quant/knowledge/no_data/offscope/compound/multiturn 6/6），报告 `evals/results/agent_eval_20260908_111352.json`。评测过程中抓到并修复：快车道劫持常识问题、复合问题截胡两坑（见问题表） | ✅ 100% |
@@ -122,7 +126,7 @@ AgentChat.jsx (session_id 每页生成一次, 全程携带)
 
 ## 五、后续规划
 
-- 最终回答改真 token 流（当前决策轮非流式+分块下发；需在 stream 模式累积 tool_call delta）
+- ~~最终回答改真 token 流~~（2026-11-26 落地，见问题表与验证记录）
 - session 落 PG/Redis（多进程/重启持久化）
 - 对话内文档上传（extract_document 已就绪，差前端上传通道）
 - ~~旧 `/query/stream` 意图管道观察一段后下线~~（已于 2026-09-14 随旧引擎移除）
