@@ -291,9 +291,13 @@ class PgClient:
         return pd.DataFrame(self.cur.fetchall(), columns=cols)
 
     def fetch_df_stream(
-        self, sql: str, params: Optional[Sequence] = None, chunk_size: int = 512
+        self, sql: str, params: Optional[Sequence] = None, chunk_size: int = 32768
     ) -> pd.DataFrame:
-        """Bound wire buffers for bulk reads; cursor stays inside this transaction."""
+        """Bound wire buffers for bulk reads; cursor stays inside this transaction.
+
+        Every fetchmany() is one round trip, so small chunks leave a remote
+        connection idle most of the time.
+        """
         if type(chunk_size) is not int or chunk_size < 1:
             raise ValueError("chunk_size must be a positive integer")
         with self.conn.cursor(name="read_" + uuid4().hex) as stream:
