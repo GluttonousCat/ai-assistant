@@ -54,6 +54,7 @@ export default function StockDashboard({ user }) {
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
+  const [intradayQuery, setIntradayQuery] = useState('')
   const [index, setIndex] = useState('')
   const [selectedChartTimeframe, setChartTimeframe] = useState('1D')
   const chartTimeframe = snapshot && !snapshot.metadata?.timeframes?.['1D'] ? '60F' : selectedChartTimeframe
@@ -148,7 +149,7 @@ export default function StockDashboard({ user }) {
       {section !== 'limits' && <div className="trend-header-actions">{section === 'screen' && <span className="trend-offline">● 盘后研究</span>}<button className="btn ghost" disabled={busy} onClick={refreshSnapshot}>{busy ? '读取中…' : '刷新快照'}</button></div>}
     </header>
     <nav className="market-section-tabs" aria-label="股票行情功能"><button className={section === 'screen' ? 'active' : ''} aria-pressed={section === 'screen'} onClick={() => setSection('screen')}>趋势筛选</button><button className={section === 'tracking' ? 'active' : ''} aria-pressed={section === 'tracking'} onClick={() => setSection('tracking')}>信号跟踪 <small>入选之后</small></button><button className={section === 'intraday' ? 'active' : ''} aria-pressed={section === 'intraday'} onClick={() => setSection('intraday')}>盘中观察</button><button className={section === 'limits' ? 'active' : ''} aria-pressed={section === 'limits'} onClick={() => setSection('limits')}>涨停看板</button></nav>
-    {section === 'limits' ? <Suspense fallback={<div className="trend-placeholder">正在打开涨停看板…</div>}><LimitBoard /></Suspense> : section === 'intraday' ? <Suspense fallback={<div className="trend-placeholder">正在打开盘中观察…</div>}><IntradayWatch industries={industries} /></Suspense> : section === 'tracking' ? <Suspense fallback={<div className="trend-placeholder">正在打开信号跟踪…</div>}><SignalTracking revision={`${snapshot?.run_id || ''}:${chartRevision}`} industries={industries} /></Suspense> : <>
+    {section === 'limits' ? <Suspense fallback={<div className="trend-placeholder">正在打开涨停看板…</div>}><LimitBoard /></Suspense> : section === 'intraday' ? <Suspense fallback={<div className="trend-placeholder">正在打开盘中观察…</div>}><IntradayWatch industries={industries} query={intradayQuery} onQueryChange={setIntradayQuery} /></Suspense> : section === 'tracking' ? <Suspense fallback={<div className="trend-placeholder">正在打开信号跟踪…</div>}><SignalTracking revision={`${snapshot?.run_id || ''}:${chartRevision}`} industries={industries} /></Suspense> : <>
     {error && <div className="trend-notice error" role="alert">{error}<button className="btn ghost" onClick={refreshSnapshot}>重试</button></div>}
     {busy && !snapshot && <div className="trend-placeholder">正在读取行情与筛选结果…</div>}
     <MarketFreshness value={freshness} />
@@ -179,7 +180,13 @@ export default function StockDashboard({ user }) {
               <button className="trend-stock-select" onClick={() => setCode(r.ts_code)}><span><span className="stock-name-line"><b>{r.name}</b><IndustryLabel code={r.ts_code} industries={industries} /></span><small>{r.ts_code} · {r.board || "未分类"}</small><OpportunityBadge value={r} /></span><span><b className={r.eligible ? 'trend-gold' : ''}>{r.score.toFixed(2)}</b><small className={r.eligible ? 'trend-gold' : ''}>{r.state}</small></span></button>
             </div>)}
             {rows.length > visibleCount && <button className="btn ghost" onClick={() => setVisibleCount(n => n + 250)}>继续显示（已显示 {visibleCount} / {rows.length}）</button>}
-            {!rows.length && <div className="trend-empty">{mode === 'star' ? '暂无自选，点击股票旁的 ☆ 添加。' : '当前条件下没有股票。可切换“全部”查看过滤原因。'}</div>}
+            {!rows.length && <div className="trend-empty">{query.trim() ? <>
+              <p>当前筛选条件下未找到匹配标的。</p>
+              <button type="button" className="btn ghost" onClick={() => {
+                setIntradayQuery(query.trim())
+                setSection('intraday')
+              }}>到盘中观察查「{query.trim()}」</button>
+            </> : mode === 'star' ? '暂无自选，点击股票旁的 ☆ 添加。' : '当前条件下没有股票。可切换“全部”查看过滤原因。'}</div>}
           </div>
         </aside>
         <div className="trend-detail-panel">

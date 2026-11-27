@@ -21,6 +21,7 @@ from skills.trend.resonance import MODE, describe, score_setup
 from workflows.market.resonance import market_context
 from skills.trend.screen_version import is_release_config
 from skills.trend.intraday import mark_watch_entries, observe, rank_candidates
+from skills.trend.hourly_watch import WATCH_VERSION
 from skills.trend.intraday_followup import apply_followup, build_followup
 from skills.trend.chart_history import stock_chart
 from skills.trend.digest import export_csv
@@ -190,7 +191,7 @@ def run(day, clock="11:30", wait=False, render_static=False):
             "minimum_score": RESONANCE_MIN_SCORE,
             "statuses": dict(Counter(r["status"] for r in results)), "data": candidates,
             "base_confirmations": confirmations, "base_confirmation_version": 1,
-            **({"hourly_watches": watches, "hourly_watch_version": 1}
+            **({"hourly_watches": watches, "hourly_watch_version": WATCH_VERSION}
                if is_release_config(snapshot["metadata"]["config"]) else {}),
             "slots": [slot for slot in SLOTS if slot <= clock],
             "note": f"仅使用今天截至{clock}已收盘60F；日K背景截至上一完整日。eligible均为false，等待盘后复核。"}

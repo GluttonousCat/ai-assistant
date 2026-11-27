@@ -8,7 +8,7 @@ import IndustryLabel from './IndustryLabel'
 import IntradayFollowUp from './IntradayFollowUp'
 import IntradayConfirmations from './IntradayConfirmations'
 import HourlyWatches from './HourlyWatches'
-import { compareStockScores, stockSearchText } from './stockList'
+import { compareStockScores, searchStockRows } from './stockList'
 import { opportunityFor } from './opportunities'
 import TrendChart from './TrendChart'
 import './intraday.css'
@@ -25,13 +25,12 @@ function observationLabel(row) {
   return row.watch_status === 'new_structure' ? `${clock} 新结构达标` : `${clock} 转入观察`
 }
 
-export default function IntradayWatch({ industries }) {
+export default function IntradayWatch({ industries, query, onQueryChange }) {
   const [report, setReport] = useState(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const [code, setCode] = useState('')
-  const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [stage, setStage] = useState('new')
   const [chart, setChart] = useState(null)
@@ -55,10 +54,16 @@ export default function IntradayWatch({ industries }) {
     }, { pauseWhenHidden: true, onError: (error) => setError(error.message) })
   }, [revision])
   const candidates = report?.data || EMPTY
-  const rows = useMemo(() => candidates.filter((r) =>
-    (!query || stockSearchText(r, industries).includes(query.trim().toUpperCase()))
-    && (!kind || opportunityFor(r).key === kind)
-    && (!stage || (stage === 'new' ? r.new_today : !r.new_today))).sort(compareStockScores), [candidates, query, kind, stage, industries])
+  const scores = useMemo(() => new Map(candidates.map((stock) => [stock.ts_code, stock.score])), [candidates])
+  const matches = useMemo(() => ({
+    candidates: searchStockRows(candidates, query, industries),
+    watches: searchStockRows(report?.hourly_watches, query, industries),
+    confirmations: searchStockRows(report?.base_confirmations, query, industries),
+    followup: searchStockRows(report?.follow_up, query, industries),
+  }), [report, candidates, query, industries])
+  const rows = useMemo(() => matches.candidates.filter((r) =>
+    (!kind || opportunityFor(r).key === kind)
+    && (!stage || (stage === 'new' ? r.new_today : !r.new_today))).sort(compareStockScores), [matches.candidates, kind, stage])
   useEffect(() => { if (!rows.some((r) => r.ts_code === code)) setCode(rows[0]?.ts_code || '') }, [rows, code])
   const selected = rows.find((r) => r.ts_code === code)
   const identity = selected && report?.run_id ? `${report.run_id}:${report.created_at}:${code}:${timeframe}:${revision}` : ''
@@ -86,9 +91,16 @@ export default function IntradayWatch({ industries }) {
     {busy && !report ? <div className="trend-placeholder">正在读取已发布盘中观察…</div> : !report?.as_of ? <div className="trend-placeholder">{report?.note || '等待离线采集与扫描完成。'}</div> : <>
       <div className="intraday-scope"><b>观察截止 {String(report.as_of).replace('T', ' ').slice(0, 16)}</b><span>今日已收盘{slots.length}根 · 日K背景截至 {String(report.daily_as_of).slice(0, 10)}</span><p>{report.score_scope}。所有记录均为观察，等待盘后30F量价与仓位复核。</p></div>
       <MarketBreadth value={report.market_breadth} />
-      <IntradayFollowUp rows={report.follow_up} industries={industries} />
-      <HourlyWatches key={report.run_id} rows={report.hourly_watches} runId={report.run_id} />
-      <IntradayConfirmations key={`${report.run_id}:${report.created_at}`} rows={report.base_confirmations} runId={report.run_id} industries={industries} />
+      <div className="intraday-filters intraday-search">
+        <label htmlFor="intraday-stock-search">查找标的</label>
+        <input id="intraday-stock-search" type="search" placeholder="名称 / 代码 / 二级行业" value={query} onChange={(e) => onQueryChange(e.target.value)} />
+        <small aria-live="polite">{query.trim()
+          ? `量价观察 ${matches.watches?.length || 0} 条 · 底部确认 ${matches.confirmations?.length || 0} 只 · 评分候选 ${matches.candidates.length} 只 · 历史跟踪 ${matches.followup?.length || 0} 只`
+          : '搜索本轮量价观察、底部确认、评分候选和历史跟踪'}</small>
+      </div>
+      <HourlyWatches key={`${report.run_id}:${query.trim().toUpperCase()}`} rows={matches.watches} runId={report.run_id} version={report.hourly_watch_version} industries={industries} scores={scores} searching={Boolean(query.trim())} />
+      <IntradayFollowUp rows={matches.followup} industries={industries} searching={Boolean(query.trim())} />
+      <IntradayConfirmations key={`${report.run_id}:${report.created_at}`} rows={matches.confirmations} runId={report.run_id} industries={industries} searching={Boolean(query.trim())} />
       <h3 className="intraday-section-title">盘中观察信号 <ScreenVersionBadge version={report.strategy_version} /></h3>
       <div className="tracking-stats intraday-stats">
         <div><span>采集范围</span><strong>{report.universe}<small>只</small></strong><p>{report.config?.universe_scope === 'sh_sz_non_st' ? '沪深 A 股 · 排除 ST 与退市' : '当前已保存的非ST股票池'}</p></div>
@@ -96,7 +108,7 @@ export default function IntradayWatch({ industries }) {
         <div><span>盘中观察候选 · ＞{report.minimum_score}分</span><strong>{candidates.length}<small>只</small></strong><p>复用现行60F结构 · 保留风险门槛</p></div>
         <div><span>今日新达标</span><strong>{candidates.filter((r) => r.new_today).length}<small>只</small></strong><p>包括新结构和本日转入的既有结构</p></div>
       </div>
-      <div className="intraday-filters"><input aria-label="搜索盘中观察" placeholder="名称 / 代码 / 二级行业" value={query} onChange={(e) => setQuery(e.target.value)} /><select aria-label="盘中机会类型" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">全部机会</option><option value="trend_pullback">趋势回调</option><option value="base_rebound">底部反转</option></select><select aria-label="盘中观察阶段" value={stage} onChange={(e) => setStage(e.target.value)}><option value="">全部观察</option><option value="new">今日新达标</option><option value="continued">其他观察</option></select><span>{rows.length}只 · 免费网页行情快照，非实时推送</span></div>
+      <div className="intraday-filters"><select aria-label="盘中机会类型" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">全部机会</option><option value="trend_pullback">趋势回调</option><option value="base_rebound">底部反转</option></select><select aria-label="盘中观察阶段" value={stage} onChange={(e) => setStage(e.target.value)}><option value="">全部观察</option><option value="new">今日新达标</option><option value="continued">其他观察</option></select><span>{rows.length}只 · 免费网页行情快照，非实时推送</span></div>
       <div className="trend-workspace">
         <div className="trend-stock-panel"><div className="trend-list-heading">评分 ＞{report.minimum_score} · 从高到低</div><div className="trend-stock-list">
           {rows.map((r) => <div key={r.ts_code} className={`trend-stock-row ${r.ts_code === code ? 'selected' : ''}`}><button className="trend-stock-select" onClick={() => setCode(r.ts_code)}><span><span className="stock-name-line"><b>{r.name}</b><IndustryLabel code={r.ts_code} industries={industries} /></span><small>{r.ts_code} · {r.board}</small><OpportunityBadge value={r} /><small>{observationLabel(r)}{r.trend60.age_bars != null && ` · 第${r.trend60.age_bars}根`}</small></span><span><b>{r.score.toFixed(2)}<small>/ {report.score_scale || 80}分</small></b><small>风险 {r.risk_pct.toFixed(2)}%</small></span></button></div>)}

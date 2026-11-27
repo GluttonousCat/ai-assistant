@@ -5,6 +5,7 @@ import TrendChart from './TrendChart'
 
 const STATE_LABEL = { confirmed: '本轮确认', holding: '仍守突破位', failed: '确认失效' }
 const TRACKING = { selection_mode: 'tracking' }
+const HOURLY = { ...TRACKING, show_replay_watches: true }
 const stamp = (value) => String(value || '').replace('T', ' ').slice(0, 16)
 const number = (value) => Number.isFinite(value) ? value.toFixed(2) : '—'
 
@@ -24,16 +25,22 @@ export function ConfirmationChart({ row, runId }) {
         return
       }
       // The ranked watch can share this chart and mark a different origin.
-      setData(chart.data.map((bar) => ({ ...bar, tracking_signal: stamp(bar.bar_end) === stamp(confirmation) })))
+      const bars = chart.data.map((bar) => ({ ...bar, tracking_signal: stamp(bar.bar_end) === stamp(confirmation) }))
+      if (bars.some((bar) => bar.tracking_signal)) setData(bars)
+      else setError('图表缺少信号发生时的 60F K线')
     }).catch((e) => { if (!controller.signal.aborted) setError(e.message) })
     return () => controller.abort()
   }, [code, runId, confirmation, attempt])
   return <div className="intraday-confirmation-detail">
-    {!row.at && <p>结构起点 {stamp(row.origin).slice(5)} · 确认收盘 {number(row.close)} · 本轮收盘 {number(row.last_close)} · 原防守位 {number(row.stop_price)}</p>}
+    {row.at ? <p>信号时间 {stamp(row.at).slice(5)} · 观察参考位 {number(row.level)}
+      {Number.isFinite(row.support) && ` · 结构支撑 ${number(row.support)}`}
+      {Number.isFinite(row.support_test_low) && ` · 回踩低点 ${number(row.support_test_low)}`}
+      {Number.isFinite(row.pullback_volume_ratio) && ` · 回调量比 ${number(row.pullback_volume_ratio)}×`}</p>
+      : <p>结构起点 {stamp(row.origin).slice(5)} · 确认收盘 {number(row.close)} · 本轮收盘 {number(row.last_close)} · 原防守位 {number(row.stop_price)}</p>}
     {data ? <>
       <button className="trend-chart-reset" type="button" onClick={() => setFocus((value) => value + 1)}>定位信号</button>
-      <TrendChart data={data} config={TRACKING} instrumentKey={`${runId}:${code}:confirmation`}
-        stop={row.stop_price ?? row.level} stopLabel={row.at ? '观察参考位' : '原结构防守'} referenceLabel={row.label || '放量确认'} focusSignal={focus} />
+      <TrendChart data={data} config={row.at ? HOURLY : TRACKING} instrumentKey={`${runId}:${code}:${confirmation}`}
+        stop={row.stop_price ?? row.level} stopLabel={row.at ? '观察参考位' : '原结构防守'} referenceLabel={row.at ? `已发布 · ${row.label}` : '放量确认'} focusSignal={focus} />
     </> : error ? <div className="trend-notice error" role="alert">{error} <button className="btn ghost" type="button" onClick={() => {
       setError('')
       setAttempt((value) => value + 1)
@@ -41,7 +48,7 @@ export function ConfirmationChart({ row, runId }) {
   </div>
 }
 
-export default function IntradayConfirmations({ rows, runId, industries }) {
+export default function IntradayConfirmations({ rows, runId, industries, searching }) {
   const [selected, setSelected] = useState('')
   const [expanded, setExpanded] = useState(false)
   if (!rows) return null
@@ -67,6 +74,6 @@ export default function IntradayConfirmations({ rows, runId, industries }) {
       {rows.length > 3 && <button type="button" className="trend-chart-reset" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? '收起其余标的' : `查看其余 ${rows.length - 3} 只`}
       </button>}
-    </> : <p>本日截至当前轮次暂无放量确认。</p>}
+    </> : <p>{searching ? '没有与搜索匹配的底部确认。' : '本日截至当前轮次暂无放量确认。'}</p>}
   </section>
 }

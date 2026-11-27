@@ -4,6 +4,11 @@ export const meetsDisplayScore = (stock) => stock.score != null && Number.isFini
 
 export const stockSearchText = (stock, industries) => `${stock.ts_code}${stock.name}${industries?.[stock.ts_code] || ''}`.toUpperCase()
 
+export function searchStockRows(rows, query, industries) {
+  const term = query.trim().toUpperCase()
+  return term ? rows?.filter((row) => stockSearchText(row, industries).includes(term)) : rows
+}
+
 export function compareStockScores(a, b) {
   const score = (value) => value != null && Number.isFinite(Number(value)) ? Number(value) : -Infinity
   const left = score(a.score)

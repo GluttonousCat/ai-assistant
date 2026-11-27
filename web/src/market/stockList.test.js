@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { compareStockScores, stockSearchText, meetsDisplayScore } from './stockList.js'
+import { compareStockScores, stockSearchText, meetsDisplayScore, searchStockRows } from './stockList.js'
 
 test('current recommendations include exactly 72 and exclude lower or unavailable scores', () => {
   for (const score of [72, 72.1, 80, '72']) assert.equal(meetsDisplayScore({ score }), true)
@@ -28,4 +28,16 @@ test('stock search includes current level-2 industry without using legacy level-
   assert.ok(text.includes('普钢') && text.includes('000959.SZ') && text.includes('首钢股份'))
   assert.ok(!text.includes('旧一级行业'))
   assert.equal(stockSearchText(stock, {}), '000959.SZ首钢股份')
+})
+
+test('intraday search includes every matching hour in report order and preserves missing archives', () => {
+  const first = { ts_code: '300001.SZ', name: '甲公司', at: '14:00' }
+  const second = { ...first, at: '11:30' }
+  const rows = [first, { ts_code: '600001.SH', name: '乙公司' }, second]
+  const industries = { '300001.SZ': '通信设备' }
+  for (const term of ['甲公司', ' 300001.sz ', '通信设备']) {
+    assert.deepEqual(searchStockRows(rows, term, industries), [first, second])
+  }
+  assert.strictEqual(searchStockRows(rows, ' ', industries), rows)
+  assert.equal(searchStockRows(undefined, '查询', industries), undefined)
 })

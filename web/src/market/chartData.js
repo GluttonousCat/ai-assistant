@@ -23,21 +23,26 @@ export function signalMarkers(rows, { dailyEntry = false } = {}) {
   })
 }
 
-export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabel, releaseLabel) {
+const replayMarker = (row) => ({
+  time: row.time, position: 'belowBar', shape: 'circle', color: '#a4b7bf', text: `复盘 · ${row.replay_watch}`,
+})
+
+export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabel, releaseLabel, showReplayWatches = false) {
   switch (mode) {
     case 'tracking':
-      return rows.filter((r) => r.tracking_signal).map((r) => ({
-        time: r.time, position: 'aboveBar', shape: 'arrowDown', color: '#dfb671', text: referenceLabel,
-      }))
+      return rows.flatMap((r) => {
+        if (r.tracking_signal) return [{
+          time: r.time, position: 'aboveBar', shape: 'arrowDown', color: '#dfb671', text: referenceLabel,
+        }]
+        return showReplayWatches && timeframe === '60F' && r.replay_watch ? [replayMarker(r)] : []
+      })
     case 'v4':
     case 'resonance':
     case 'dual_volume': {
       const version = mode === 'resonance' ? (releaseLabel || 'v1.1') : 'v1.0'
       if (timeframe !== '60F') return []
       const pinned = signalMarkers(rows).map((marker) => ({ ...marker, text: `${version} · ${marker.text}` }))
-      const replay = rows.filter((row) => row.replay_watch).map((row) => ({
-        time: row.time, position: 'belowBar', shape: 'circle', color: '#a4b7bf', text: `复盘 · ${row.replay_watch}`,
-      }))
+      const replay = rows.filter((row) => row.replay_watch).map(replayMarker)
       const marked = new Set()
       const formal = rows.flatMap((row) => (row.screen_marks || []).map(({ stage, family, version: source = version, replay: historical }) => {
         marked.add(row.time)

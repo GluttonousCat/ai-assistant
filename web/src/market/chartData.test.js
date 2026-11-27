@@ -12,6 +12,16 @@ test('replayed observations remain distinct from published hourly origins', () =
   assert.deepEqual(chartMarkers(rows, 'v4', '1D'), [])
 })
 
+test('a selected hourly event marks its own candle and labels other reconstructed events as replays', () => {
+  const rows = [{ ...bar(1), replay_watch: '筑底后突破' },
+    { ...bar(2), tracking_signal: true, replay_watch: '放量突破' }]
+  const selected = '已发布 · 放量突破'
+  const marks = chartMarkers(rows, 'tracking', '60F', false, selected, undefined, true)
+  assert.deepEqual(marks.map(({ time, text }) => [time, text]), [[1, '复盘 · 筑底后突破'], [2, selected]])
+  assert.deepEqual(chartMarkers(rows, 'tracking', '60F', false, selected).map((m) => m.text), [selected])
+  assert.deepEqual(chartMarkers(rows, 'tracking', '1D', false, selected, undefined, true).map((m) => m.text), [selected])
+})
+
 test('v1.0 draws frozen hourly origins with their family and version only on the hourly screen', () => {
   const rows = [bar(1), { ...bar(2), pattern: 'trend_pullback', reversal_ignition: true },
     { ...bar(3), pattern: 'base_rebound', reversal_ignition: true }]

@@ -35,9 +35,21 @@
 .confirmation-over-limit { color:#e8a08e; }
 .intraday-confirmation-detail { min-width:0; padding:2px 0 12px; }
 .intraday-confirmation-detail .trend-chart { height:330px; }
+.intraday-search label { color:#e5d9c5; font-size:14px; font-weight:600; }
+.intraday-search input { flex:0 1 280px; min-width:0; }
+.intraday-search small, .hourly-watch-pages small { color:#b1a493; font-size:12px; }
+.hourly-watch-heading, .hourly-watch-pages { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+.hourly-watch-heading { justify-content:space-between; }
+.hourly-watch-heading h3 { margin:0; }
+.hourly-watch-pages { justify-content:flex-end; margin-top:6px; }
+.hourly-watch-pages button:disabled { opacity:.45; }
+.hourly-watch-event time { color:#dfb671; font-variant-numeric:tabular-nums; }
+.hourly-watch-row .hourly-score { color:#cfae79; }
 @media (max-width:650px) {
   .intraday-confirmation-row { display:grid; grid-template-columns:minmax(0,1fr) auto; }
   .intraday-confirmation-row .stock-name-line { grid-column:1/-1; }
   .intraday-confirmation-row .confirmation-chart-toggle { margin-left:0; }
   .intraday-confirmation-detail .trend-chart { height:270px; }
+  .intraday-search input { flex:1 1 130px; }
+  .intraday-search small { flex-basis:100%; }
 }
