@@ -306,13 +306,15 @@ BaoStock已加入`pyproject.toml`的可选依赖`market`组；AKShare沿用项�
 
 入口与口径：
 
-- 采集：`python -m workflows.market.sync_intraday_index`，缺省把跟踪指数补到最近一个已收盘交易日；`--start/--end` 指定区间，`--code` 指定指数（可多次传入）。状态见 `output/market/intraday_15f_index/status.json`。
+- 采集：`python -m workflows.market.sync_intraday_15f_index`，缺省把跟踪指数补到最近一个已收盘交易日；`--start/--end` 指定区间，`--code` 指定指数（可多次传入）。状态见 `output/market/intraday_15f_index/status.json`。
 - 范围：`tools.market.sync_index.INDEXES` 六个日K已跟踪指数（上证指数、上证50、沪深300、中证500、中证1000、创业板指）。审计参照是 `stock.index_daily`，名单外的指数会被拒绝；深证成指、科创50、北证50 没有日线跟踪，未纳入。
 - 数据源：与60F/30F 同一新浪适配器 `fetch_sina_history(period=15)`，滚动窗口 1970 根，约 123 个完整交易日（16 根/日）。2026-11-29 实测窗口自 2026-05-29 14:45 起；窗口首日只有尾部的 14:45、15:00 两根，属于供应商截断而非缺根，入库前丢弃（`drop_leading_partial_session`），实际入库自 2026-06-01 起。
 - **更早历史不可回补**：免费源都没有 2026 年之前的指数15分钟数据（实测见下表）。窗口逐日向前滚动，只有每日增量才留得住历史；停机超过窗口长度的那一段将永久缺失。
 - 存储：复用 `stock.intraday_bar`，`interval_minutes=15`、`source='akshare-sina'`、`adjustment='none'`；bar_end 为 Asia/Shanghai 收盘时刻，完整交易日十六个时点（09:45 至 11:30、13:15 至 15:00，每 15 分钟一根）。volume 股、amount 元。回执复用 `stock.intraday_sync_state`，按指数/周期/请求区间隔离。
 - 审计：`save_audited_result(index=True)` 在同一事务写入分钟线，并对照 `stock.index_daily` 的成交日逐日核对 16 根；个股路径仍读 `stock.daily`，默认行为不变。审计只覆盖请求区间。
+- 存储：沿用 `stock.intraday_bar` 与 `stock.intraday_sync_state`，不新增表、列或索引；行的来源、复权口径、时点整分和数值精度与 30F/60F 一致。按代码读取各指数末根日期走主键（EXPLAIN 实测 3.7 毫秒，不带代码的全周期聚合为 382 毫秒），`interval_last_days` 因此增加可选的代码参数，个股调用不变。
 - 起点：任一跟踪指数没有15F数据时取整个供应商窗口，先用一个指数探出窗口的首个完整交易日，再从该日起严格审计；都已有数据时从「最近5个交易日」与「最滞后指数的末根」中较早者开始，停机较久可自愈。启动自检 `needs_sync` 读库内各指数末根日期，不依赖状态文件。
+- 状态：`status.json` 与 30F 同一组字段（`status/stage/target/start/pending/imported/failures/last_success`），另带六个指数的逐个回执 `results`；返回值的计数键与 30F 增量一致。
 - 调度：`daily_scheduler` 在指数日K之后、30F 之前执行，失败计入共享的30分钟重试。
 - 查询：`GET /api/v1/market/bars?code=000001.SH&period=15` 与 MCP `query_intraday(stock="000001.SH", period=15)`，最多1000根。
 

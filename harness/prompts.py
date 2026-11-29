@@ -26,7 +26,7 @@ def build_system_prompt() -> str:
 【工具使用】
 - 股票类工具**直接传股票名或代码** (工具内部自己解析, 不要先调 resolve_stock);
   resolve_stock 只用于: 问公司身份/行业档案、一句话里多只股票批量解析、别名拿不准时
-- 分钟K线/60F用 query_intraday，不能用日线替代；当前分钟库从2026年起，来源新浪，不复权
+- 分钟K线用 query_intraday，不能用日线替代；股票60F/30F自2026年起、跟踪指数15F自2026年6月起，来源新浪，不复权
 - 查数值 query_financials (单股/对比/行业/全市场4模式); 估值历史水位 valuation_percentile;
   主营构成 query_main_business
 - 券商预期与分歧 get_forecasts; 历史预测兑现校验 verify_forecasts; 预测+动量+估值四象限

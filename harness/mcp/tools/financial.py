@@ -46,15 +46,16 @@ def _run_sql(sql: str) -> Dict[str, Any]:
     name="query_intraday",
     domain="financial",
     description=(
-        "查询已入库的分钟K线，重点60F趋势。默认2026年以来、不复权，返回OHLC、成交量股、成交额元。"
+        "查询已入库的分钟K线，重点60F趋势；股票60F/30F自2026年起，跟踪指数15F自2026年6月起。"
+        "默认2026年以来、不复权，返回OHLC、成交量股、成交额元。"
         "分钟行情必须用此工具，不能用日线代替；无数据如实说明，不触发外网采集。"
     ),
     params_schema=obj_schema(
         {
-            "stock": param("股票名或带市场后缀代码", "string"),
+            "stock": param("股票名或带市场后缀代码；指数直接传代码，如000001.SH", "string"),
             "start": param("开始日期YYYY-MM-DD", "string", default="2026-01-01"),
             "end": param("结束日期YYYY-MM-DD", "string", default="2026-12-31"),
-            "period": param("分钟周期", "integer", enum=[5, 15, 30, 60], default=60),
+            "period": param("分钟周期(60/30为股票, 15为跟踪指数)", "integer", enum=[5, 15, 30, 60], default=60),
             "limit": param("返回最近行数，最多1000", "integer", default=1000),
         },
         required=["stock"],

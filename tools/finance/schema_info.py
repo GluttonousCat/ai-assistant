@@ -96,6 +96,11 @@ FIELD_DESCRIPTIONS: Dict[str, Dict[str, str]] = {
         "total_mv": "总市值(万元)", "circ_mv": "流通市值(万元)",
         "turnover_rate": "换手率(%)", "trade_date": "交易日",
     },
+    "intraday_bar": {
+        "ts_code": "代码(15分钟行为指数代码)", "bar_end": "K线结束时间(上海)",
+        "interval_minutes": "周期(分钟): 60/30为股票, 15为跟踪指数",
+        "volume": "成交量(股)", "amount": "成交额(元)", "adjustment": "复权口径(none为不复权)",
+    },
 }
 
 
@@ -111,7 +116,7 @@ TABLE_INTRO = {
     "adj_factor": "股票复权因子(按交易日×股票，复权价需明确基准日)",
     "trade_calendar": "交易日历(是否交易日)",
     "index_daily": "大盘指数日K(按交易日×指数代码，ts_code 为指数代码)",
-    "intraday_bar": "股票分钟K线(按周期、来源和复权口径区分，bar_end 为上海时间)",
+    "intraday_bar": "分钟K线(按周期×代码；60/30分钟为股票，15分钟为日K跟踪指数且ts_code为指数代码；bar_end为上海时间)",
     "v_financial_summary": "财务宽表(三表+指标join) 推荐查询用",
     "v_daily_valuation": "日频行情+估值宽表 推荐查询用",
     "v_main_biz": "主营构成清洗视图: 收入占比+毛利率, 查『公司靠什么赚钱/某业务收入占比』首选",

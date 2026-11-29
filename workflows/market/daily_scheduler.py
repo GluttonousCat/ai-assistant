@@ -80,9 +80,9 @@ def _run_intraday_30f(target: date) -> dict:
     return run_incremental(target)
 
 
-def _run_intraday_index(target: date) -> dict:
+def _run_intraday_15f_index(target: date) -> dict:
     """Thread-pool entry: audited 15F index windows, isolated from the stock pipelines."""
-    from workflows.market.sync_intraday_index import run
+    from workflows.market.sync_intraday_15f_index import run
 
     return run(target)
 
@@ -159,7 +159,7 @@ class DailySyncScheduler:
                 result = {"status": "error", "error": str(error)}
         for key, label, run_stage in (
             ("index_daily", "指数日K同步", _run_index_incremental),
-            ("intraday_15f_index", "指数15分钟线", _run_intraday_index),
+            ("intraday_15f_index", "指数15F分钟线增量", _run_intraday_15f_index),
             ("intraday_30f", "30F分钟线增量", _run_intraday_30f),
         ):
             try:
@@ -243,7 +243,7 @@ class DailySyncScheduler:
     async def _resume_market(self, expected):
         from workflows.market.refresh import needs_refresh
         from workflows.market.sync_intraday_30f import needs_sync as needs_30f
-        from workflows.market.sync_intraday_index import needs_sync as needs_index_15f
+        from workflows.market.sync_intraday_15f_index import needs_sync as needs_index_15f
         from tools.market.sync_index import pending_index_days
 
         missing = await asyncio.to_thread(needs_refresh, expected)

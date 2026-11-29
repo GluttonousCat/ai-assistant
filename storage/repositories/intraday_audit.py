@@ -24,14 +24,19 @@ def grid_times(interval: int) -> list[str]:
     return labels
 
 
-def interval_last_days(interval: int) -> dict:
-    """Actual last bar date per symbol; never a market-wide watermark."""
+def interval_last_days(interval: int, codes=None) -> dict:
+    """Actual last bar date per symbol; never a market-wide watermark.
+
+    Given codes the read goes through the primary key; without them the whole
+    interval is aggregated (hundreds of milliseconds on the current table).
+    """
+    scope = "AND ts_code=ANY(%s)" if codes is not None else ""
     with PgClient(read_only=True) as pg:
         rows = pg.fetch_all(
-            """SELECT ts_code,max(bar_end)::date AS last_day FROM stock.intraday_bar
+            f"""SELECT ts_code,max(bar_end)::date AS last_day FROM stock.intraday_bar
             WHERE interval_minutes=%s AND source='akshare-sina' AND adjustment='none'
-            GROUP BY ts_code""",
-            (interval,),
+            {scope} GROUP BY ts_code""",
+            (interval, codes) if codes is not None else (interval,),
         )
     return {row["ts_code"]: row["last_day"] for row in rows}
 

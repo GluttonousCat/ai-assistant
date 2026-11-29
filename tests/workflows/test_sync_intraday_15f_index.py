@@ -8,10 +8,11 @@ import pandas as pd
 import pytest
 
 from tools.market import sync_index
-from workflows.market import sync_intraday, sync_intraday_index as sync
+from workflows.market import sync_intraday, sync_intraday_15f_index as sync
 
 TARGET = date(2026, 11, 27)
-CURRENT = {code: TARGET for code in sync_index.INDEXES}
+TRACKED = sorted(sync_index.INDEXES)
+CURRENT = {code: TARGET for code in TRACKED}
 
 
 @pytest.fixture()
@@ -42,24 +43,32 @@ def test_window_start_is_the_first_complete_session(monkeypatch):
     ({**CURRENT, "000905.SH": date(2026, 11, 10)}, "2026-11-10", False),  # stalest index resumes
 ])
 def test_run_start_follows_stored_bars(offline, monkeypatch, last_days, expected, whole_window):
-    monkeypatch.setattr(sync.store, "interval_last_days", Mock(return_value=last_days))
+    last = Mock(return_value=last_days)
+    monkeypatch.setattr(sync.store, "interval_last_days", last)
     window = Mock(return_value=date(2026, 6, 1))
     monkeypatch.setattr(sync, "window_start", window)
     monkeypatch.setattr(sync, "overlap_start", lambda target: date(2026, 11, 20))
-    one = Mock(return_value={"ts_code": "000001.SH", "status": "ok", "rows": 16})
+    one = Mock(side_effect=lambda code, *args, **kwargs: {"ts_code": code, "status": "ok", "rows": 16})
     monkeypatch.setattr(sync, "sync_one", one)
 
     result = sync.run(TARGET)
 
-    assert result["status"] == "complete"
-    assert result["rows"] == 16 * len(sync_index.INDEXES)
-    assert [call.args[0] for call in one.call_args_list] == sorted(sync_index.INDEXES)
+    rows = [{"ts_code": code, "status": "ok", "rows": 16} for code in TRACKED]
+    last.assert_called_once_with(15, TRACKED)
+    assert result == {"status": "complete", "target": "2026-11-27", "start": expected,
+                      "universe": len(TRACKED), "pending": len(TRACKED),
+                      "imported": 16 * len(TRACKED), "failures": 0, "results": rows}
+    assert [call.args[0] for call in one.call_args_list] == TRACKED
     assert {call.args[1:4] for call in one.call_args_list} == {(expected, "2026-11-27", .3)}
     assert all(call.args[4] == 15 and call.kwargs == {"index": True} for call in one.call_args_list)
     assert window.call_count == (1 if whole_window else 0)
+    # Same shape as the 30F status file; per-index detail stays inline because there are only six.
     state = sync.read_state()
-    assert (state["status"], state["target"], state["start"], state["last_success"]) == (
-        "complete", "2026-11-27", expected, "2026-11-27")
+    assert {key: state[key] for key in ("status", "stage", "target", "start", "pending",
+                                        "imported", "failures", "last_success")} == {
+        "status": "complete", "stage": "done", "target": "2026-11-27", "start": expected,
+        "pending": len(TRACKED), "imported": 16 * len(TRACKED), "failures": 0, "last_success": "2026-11-27"}
+    assert state["results"] == rows
 
 
 def test_failed_index_marks_error_and_keeps_previous_success(offline, monkeypatch):
@@ -76,9 +85,11 @@ def test_failed_index_marks_error_and_keeps_previous_success(offline, monkeypatc
 
     outcome = sync.run(TARGET)
 
-    assert outcome["status"] == "error"
-    assert [row["ts_code"] for row in outcome["failures"]] == ["000905.SH"]
-    assert sync.read_state()["last_success"] == "2026-11-26"
+    assert (outcome["status"], outcome["failures"], outcome["imported"]) == ("error", 1, 16 * (len(TRACKED) - 1))
+    assert [row["ts_code"] for row in outcome["results"] if row["status"] != "ok"] == ["000905.SH"]
+    state = sync.read_state()
+    assert (state["status"], state["stage"], state["failures"], state["last_success"]) == (
+        "error", "done", 1, "2026-11-26")
 
 
 def test_index_without_daily_reference_is_rejected(offline):
@@ -92,26 +103,32 @@ def test_needs_sync_judges_by_stored_bars(monkeypatch, stale, expected):
     last_days = {**CURRENT}
     if stale:
         last_days[stale] = date(2026, 11, 26)
-    monkeypatch.setattr(sync.store, "interval_last_days", Mock(return_value=last_days))
+    last = Mock(return_value=last_days)
+    monkeypatch.setattr(sync.store, "interval_last_days", last)
 
     assert sync.needs_sync(TARGET) is expected
+    last.assert_called_once_with(15, TRACKED)  # tracked codes keep the read on the primary key
 
 
 def test_explicit_start_reaches_only_requested_indexes(offline, monkeypatch):
+    last = Mock(return_value={})
+    monkeypatch.setattr(sync.store, "interval_last_days", last)
     one = Mock(return_value={"ts_code": "000001.SH", "status": "ok", "rows": 16})
     monkeypatch.setattr(sync, "sync_one", one)
 
-    sync.run(TARGET, start=date(2026, 6, 1), codes=["000001.SH"])
+    outcome = sync.run(TARGET, start=date(2026, 6, 1), codes=["000001.SH"])
 
     one.assert_called_once_with("000001.SH", "2026-06-01", "2026-11-27", .3, 15, index=True)
-    assert sync.read_state()["codes"] == ["000001.SH"]
+    last.assert_not_called()
+    assert (outcome["universe"], outcome["imported"]) == (1, 16)
+    assert [row["ts_code"] for row in sync.read_state()["results"]] == ["000001.SH"]
 
 
 def test_cli_defaults_to_latest_closed_session_and_maps_exit_code(offline, monkeypatch):
     monkeypatch.setattr(sync, "expected_date", lambda: TARGET)
     run = Mock(return_value={"status": "complete"})
     monkeypatch.setattr(sync, "run", run)
-    monkeypatch.setattr(sys, "argv", ["sync_intraday_index", "--code", "000001.sh", "--start", "2026-06-01"])
+    monkeypatch.setattr(sys, "argv", ["sync_intraday_15f_index", "--code", "000001.sh", "--start", "2026-06-01"])
 
     assert sync.main() == 0
     run.assert_called_once_with(TARGET, start=date(2026, 6, 1), codes=["000001.sh"], pace=.3)

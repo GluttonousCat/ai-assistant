@@ -12,9 +12,9 @@ def isolate_index_sync(monkeypatch):
     # 30F repair hits the provider and PG; scheduler tests must stay offline.
     monkeypatch.setattr(scheduler, "_run_intraday_30f", lambda target: {"status": "complete"})
     monkeypatch.setattr("workflows.market.sync_intraday_30f.needs_sync", lambda target: False)
-    # The 15F index window does too; needs_sync reads PG before any run starts.
-    monkeypatch.setattr(scheduler, "_run_intraday_index", lambda target: {"status": "complete"})
-    monkeypatch.setattr("workflows.market.sync_intraday_index.needs_sync", lambda target: False)
+    # The 15F index window does too; its needs_sync reads PG before any run starts.
+    monkeypatch.setattr(scheduler, "_run_intraday_15f_index", lambda target: {"status": "complete"})
+    monkeypatch.setattr("workflows.market.sync_intraday_15f_index.needs_sync", lambda target: False)
 
 
 def test_next_slot_uses_shanghai_not_host_or_utc_clock(monkeypatch):
@@ -131,7 +131,7 @@ def test_startup_repairs_stale_index_15f_without_rebuilding_stock_snapshot(monke
         pytest.fail("a stale 15F index must not rebuild the stock snapshot")
 
     monkeypatch.setattr("jobs.refresh_market.refresh", forbidden)
-    monkeypatch.setattr("workflows.market.sync_intraday_index.needs_sync", lambda day: day == target)
+    monkeypatch.setattr("workflows.market.sync_intraday_15f_index.needs_sync", lambda day: day == target)
     monkeypatch.setattr(scheduler.DailySyncScheduler, "_expected_latest_trade_date",
                         staticmethod(lambda: target))
     job = scheduler.DailySyncScheduler()
@@ -140,7 +140,7 @@ def test_startup_repairs_stale_index_15f_without_rebuilding_stock_snapshot(monke
     assert job._retry_count == 0
 
 
-STAGES = {"index_daily": "_run_index_incremental", "intraday_15f_index": "_run_intraday_index",
+STAGES = {"index_daily": "_run_index_incremental", "intraday_15f_index": "_run_intraday_15f_index",
           "intraday_30f": "_run_intraday_30f"}
 
 

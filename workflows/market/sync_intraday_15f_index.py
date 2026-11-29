@@ -49,11 +49,12 @@ def window_start(target: date) -> date:
 def needs_sync(target: date) -> bool:
     """Judge by stored bars, not the state file: a tracked index whose last
     closed bar predates the target session is stale."""
-    last_days = store.interval_last_days(INTERVAL)
-    return any((last_days.get(code) or date(2000, 1, 1)) < target for code in INDEXES)
+    codes = sorted(INDEXES)
+    last_days = store.interval_last_days(INTERVAL, codes)
+    return any((last_days.get(code) or date(2000, 1, 1)) < target for code in codes)
 
 
-@observed("intraday_15f_index_sync", "指数15分钟K线增量")
+@observed("intraday_15f_index_sync", "指数15F分钟K线增量")
 def run(target: date, *, start: date | None = None, codes=None, pace: float = .3) -> dict:
     """Sync the tracked index windows; complete only when every checkpoint is ok."""
     get_config()
@@ -62,7 +63,7 @@ def run(target: date, *, start: date | None = None, codes=None, pace: float = .3
     if unknown := set(codes) - set(INDEXES):
         raise ValueError(f"指数不在日线跟踪名单内，无法审计: {sorted(unknown)}")
     if start is None:
-        last_days = store.interval_last_days(INTERVAL)
+        last_days = store.interval_last_days(INTERVAL, codes)
         known = [last_days[code] for code in codes if code in last_days]
         if len(known) < len(codes):
             # An index without bars takes the whole supplier window.
@@ -75,15 +76,20 @@ def run(target: date, *, start: date | None = None, codes=None, pace: float = .3
         if not acquired:
             return {"status": "busy", "target": last}
         last_success = read_state().get("last_success")
-        _write_state(status="running", target=last, start=first, last_success=last_success)
+        _write_state(status="running", stage="window", target=last, start=first,
+                     pending=len(codes), last_success=last_success)
         results = [sync_one(code, first, last, pace, INTERVAL, index=True) for code in codes]
         failures = [row for row in results if row["status"] != "ok"]
+        imported = sum(row["rows"] for row in results)
         status = "complete" if not failures else "error"
-        _write_state(status=status, target=last, start=first, codes=codes, results=results,
+        _write_state(status=status, stage="done", target=last, start=first,
+                     pending=len(codes), imported=imported, failures=len(failures),
+                     results=results,
                      last_success=last if status == "complete" else last_success)
-    logger.info("指数15F %s~%s: %s个指数, 失败/缺根%s", first, last, len(codes), len(failures))
-    return {"status": status, "target": last, "start": first, "indexes": len(codes),
-            "rows": sum(row["rows"] for row in results), "failures": failures}
+    logger.info("指数15F增量 %s: 待抓%s 失败/缺根%s", last, len(codes), len(failures))
+    return {"status": status, "target": last, "start": first, "universe": len(codes),
+            "pending": len(codes), "imported": imported, "failures": len(failures),
+            "results": results}
 
 
 def _write_state(**values) -> None:
