@@ -12,20 +12,28 @@ Capabilities (see each module for full signatures):
     ocr_pdf(path, prompt, vision_llm, ...)   whole-document vision OCR (prompt/vision client are required)
     ocr_page_png(b64, prompt, vision_llm)    single-page vision OCR
     extract_tables(path, ...)     pdfplumber table extraction
+    to_markdown(path, ...)        pymupdf4llm conversion
+    detect_image(image, zoom)     DocLayout-YOLO Universal regions of a rendered page, in reading order
+    download_weights()            fetch the pinned layout checkpoint once (parsing never downloads)
+    parse_pdf(path, detect, ...)  pages as ordered blocks: the text layer fills them, readers the rest
 
 Boundary convention: no domain knowledge ever enters this layer —
-    - financial research-report layout prompts → skills/report/prompts.py (VISION_OCR_PROMPT)
-    - the vision model client is injected by the caller (vision_llm param,
-      e.g. harness.llm.get_vision_llm()); this layer must not import
-      harness.llm
-    - broker-report noise cleaning / multi-format dispatch → tools/finance/report_extractor.py
-    - annual-report section slicing → skills/content/annual_report.py
+- financial research-report layout prompts → skills/report/prompts.py (VISION_OCR_PROMPT)
+- the vision model client is injected by the caller (vision_llm param,
+  e.g. harness.llm.get_vision_llm()); this layer must not import
+  harness.llm
+- the readers of a layout parse (prompt and client per block kind) → skills/report/parse.py
+- broker-report noise cleaning / multi-format dispatch → tools/finance/report_extractor.py
+- annual-report section slicing → skills/content/annual_report.py
 """
 from tools.pdf.text import extract_text, has_body_text, is_pdf_file
 from tools.pdf.render import is_image_pdf, page_count, render_pages_png
 from tools.pdf.ocr import ocr_page_png, ocr_pdf
 from tools.pdf.tables import extract_tables
 from tools.pdf.markdown import to_markdown
+from tools.pdf.layout import LayoutUnavailable, Region, detect_image, download_weights, reading_order
+from tools.pdf.parse import parse_pdf
 
 __all__ = ["extract_text", "has_body_text", "is_pdf_file", "is_image_pdf", "page_count",
-           "render_pages_png", "ocr_page_png", "ocr_pdf", "extract_tables"]
+           "render_pages_png", "ocr_page_png", "ocr_pdf", "extract_tables",
+           "LayoutUnavailable", "Region", "detect_image", "download_weights", "reading_order", "parse_pdf"]

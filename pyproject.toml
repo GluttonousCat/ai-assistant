@@ -49,6 +49,10 @@ dependencies = [
 
 [project.optional-dependencies]
 market = ["baostock>=0.9.4"]
+# 研报 PDF 版面检测 (tools/pdf/layout.py): DocLayout-YOLO release-v2, 连同它钉死的 torch CPU 栈; 未安装时解析回到文本层
+layout = [
+    "doclayout-yolo @ git+https://github.com/opendatalab/DocLayout-YOLO.git@aa347578b739d221117ade225c95652ba1a59c74",
+]
 dev = [
     "pytest>=7.0.0",
     "black>=23.0.0",

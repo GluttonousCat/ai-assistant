@@ -31,7 +31,7 @@ core/        基础设施 (引擎与各层共用的地基, 不含业务):
 skills/      领域技能 (每技能一目录, 专业知识放 prompt):
              quant(正式60F双形态、30F量价、市场情绪与532/442分批；个人工作台保留自定义条件树、模板和冻结回测；见 docs/agents/quant_release.md 与 quant_backtesting.md) /
              trend(release_screen 正式筛选展示；episodes 连续入选合轮；chart_history 五年日K；tracking 交易日跟踪；盘中观察、盘后候选、模拟成交分别标注；见 docs/frontend/stock_dashboard.md) /
-             fin_query(Text-to-SQL) / report(skill无SQL编排/normalization纯规范化/ocr后台队列/analysis短事务及提交后续接/collection兼容出口) / scanned_report(OCR) /
+             fin_query(Text-to-SQL) / report(skill无SQL编排/normalization纯规范化/parse版面解析/ocr后台队列/analysis短事务及提交后续接/collection兼容出口) / scanned_report(OCR) /
              beta_alpha(产业链Beta+个股Alpha: chains种子链/analysis；回归在tests/skills/beta_alpha) /
              content(内容资产管线: 画像/公众号文章/PPT/年报解读) /
              research(研究生产线: 证据→十章草稿→成稿, 任务分派见 docs/research/tasks/)
@@ -53,7 +53,7 @@ workflows/   常驻服务、数据流程、离线研究与自检，按职责分�
 jobs/        旧版导入、python -m 命令和已发布的直接脚本入口统一转发到 workflows
 tests/       Python 回归按 api、core、harness/mcp、workflows、skills、tools、storage 分组；
              test_boundaries.py 检查生产代码依赖，真实数据库用例标记 integration
-tools/       pdf(通用PDF工具: 文本/渲染/OCR/表格) / zsxq爬虫 / market行情同步 /
+tools/       pdf(通用PDF工具: 文本/渲染/OCR/表格/版面检测与分块解析) / zsxq爬虫 / market行情同步 /
              cninfo巨潮定期报告(获取+解析, 自包含) / langgraph(LangGraph原子封装: 建图/记忆) / finance(SQL guard, KB, 研报文件提取器)
              auth/users(账户服务与空表种子)；finance/data·report_text·report_analysis·industry_data·vector_collections(具体数据能力出口，不暴露PG连接给MCP/领域层)
 storage/     pg.py(连接池) / sqlite(爬虫) / schema/(领域DDL) / repositories/(仓储SQL)
@@ -76,7 +76,7 @@ core 是全层共用的基础设施，harness.mcp 是对外的工具协议出口
 - **api**：HTTP 入口，鉴权（middleware 白名单外全 JWT）、参数校验；重逻辑不写在这
 - **harness**：引擎——LLM 决策循环、意图路由、工具协议(mcp)；不直接摸 storage
 - **skills**：领域方法论，编排 tools + LLM prompt
-- **tools**：原子能力，无业务状态；新视觉/提取能力进 tools/pdf（PDF 文本/渲染/OCR/表格）
+- **tools**：原子能力，无业务状态；新视觉/提取能力进 tools/pdf（PDF 文本/渲染/OCR/表格/版面解析；提示词与模型客户端留在调用方）
 - **storage**：唯一碰 PG/SQLite 的层；DDL 集中在 `storage/schema/`/各模块 ensure 函数，`pg_schema.py`仅兼容旧导入
 
 **写代码前先看**：`core/config.py`（配置优先级 env > yaml）、`api/deps.py`（require_admin 是
@@ -91,12 +91,15 @@ DB 实时角色校验）、`storage/pg.py`（PgClient 是上下文管理器，�
   → 逐个附件同步入库、去重，按新 report_id 持久登记待解析任务；启动补抓检查最近一轮完成回执
 北京时间 22:00 至次日 08:00 → 后台提取标题/机构/行业，核对正文观点与预测出处
   (offpeak_processing.workers 个任务并行, 默认 10；后台模型调用的限流/连接/服务端错误在窗口内退避重试)
-  → 约九成 PDF 是图片型：扫描件经视觉 OCR(整册逐页)后接续分析；译文与产业链提取在结果提交后排队
+  → 约九成 PDF 是图片型：分析前先做版面解析(DocLayout-YOLO Universal 按页分块排序; 文本层出字, 视觉模型只读没有文本层的块;
+    块存 fin.report_parse, 正文带页标记写回 content_text); 未装版面模型时文字型读文本层、图片型整页视觉 OCR
+  → 译文与产业链提取在结果提交后排队
   → 22 点与零点另有定量清积压；08 点起暂停新的后台模型请求，余项下个窗口继续
 研报中心有正文的单篇「AI 分析」和在线问答可实时处理；批量升级与年报模型修复走闲时队列。
 ```
 关键表：`fin.report_meta`（file_name 原名/title 清洗后/org/target/industry/region/market）、
-`fin.report_forecast`（盈利预测）。market 词表：A股/H股/TW股/日股/韩股/美股/欧洲股/东南亚股/商品/宏观/其他。
+`fin.report_forecast`（盈利预测）、`fin.report_parse`（版面解析结果，按页按块）。
+market 词表：A股/H股/TW股/日股/韩股/美股/欧洲股/东南亚股/商品/宏观/其他。
 
 另：**年报披露项提取**（tools/cninfo/parse.py，自包含解析、纯文件产物不碰 SQL；
 2026-10 从 skills/content/annual_items.py 迁入 cninfo 模块，输入只认代码）：

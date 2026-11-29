@@ -23,6 +23,7 @@ def _extract_batch(limit, report_id=None):
 
 
 def _extract_report(report_id):
+    from skills.report.parse import parse_report
     from tools.finance.report_analysis import load_report
     from tools.finance.report_meta_analysis import analyze_report_meta
 
@@ -30,6 +31,9 @@ def _extract_report(report_id):
     if (row and (row.get("file_name") or "").lower().endswith((".pdf", ".doc", ".docx"))
             and row.get("analysis_status") not in ("done", "failed")):
         analyze_report_meta(report_id)
+        # The layout parse writes the body block by block before analysis; where it cannot run,
+        # the text layer or whole-page OCR still provide the body.
+        parse_report(report_id)
         _extract_batch(1, report_id)
 
 

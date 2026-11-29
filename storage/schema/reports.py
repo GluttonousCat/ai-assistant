@@ -76,11 +76,28 @@ CREATE TABLE IF NOT EXISTS fin.report_meta_merged (
 COMMENT ON TABLE fin.report_meta_merged IS '去重合并删除留痕: 已删条目不再被 sync 重新插入';
 """
 
+# Layout parse of a report file: ordered blocks per page, kept apart from the body text in
+# report_meta.content_text so later analysis can work block by block. Deleted with its
+# report by report_duplicates._delete_row, like report_forecast.
+DDL_REPORT_PARSE = """
+CREATE TABLE IF NOT EXISTS fin.report_parse (
+    report_id    INTEGER NOT NULL REFERENCES fin.report_meta(report_id),
+    parser       VARCHAR(32),              -- layout detector that produced the blocks
+    file_size    BIGINT,                   -- parsed file size; another size means the parse is stale
+    page_count   INTEGER,                  -- pages of the file; parse_json may hold fewer after an interrupted run
+    parse_json   TEXT,                     -- [{"page": 1, "blocks": [...]}], parsed pages in page order
+    missing      INTEGER DEFAULT 0,        -- blocks no reader could recover
+    created_at   TIMESTAMP DEFAULT now()
+);
+COMMENT ON TABLE fin.report_parse IS '研报文件版面解析结果(按页按块)';
+"""
+
 REPORT_DDL = [
     DDL_REPORT_META,
     DDL_REPORT_FORECAST,
     DDL_REPORT_SYNC_META,
     DDL_REPORT_MERGED,
+    DDL_REPORT_PARSE,
 ]
 
 T_REPORT_META = "fin.report_meta"
@@ -93,6 +110,18 @@ def init_report_schema(pg_client) -> None:
     for ddl in REPORT_DDL:
         pg_client.execute(ddl)
     pg_client.conn.commit()
+
+
+_report_parse_ensured = False
+
+
+def ensure_report_parse_schema() -> None:
+    """Create fin.report_parse where a database predates it (idempotent, once per process)."""
+    global _report_parse_ensured
+    if not _report_parse_ensured:
+        with ddl_cursor() as cur:
+            cur.execute(DDL_REPORT_PARSE)
+        _report_parse_ensured = True
 
 
 # (the v_report_ready view was dropped 2026-10-11: zero query consumers in the whole DB,

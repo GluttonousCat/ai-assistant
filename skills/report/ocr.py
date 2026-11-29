@@ -22,9 +22,7 @@ def queue_ocr(row: Dict[str, Any]) -> bool:
 @observed("report_ocr", "闲时研报 OCR 与接续提取")
 def process_ocr(report_id):
     from pathlib import Path
-    from harness.llm import get_vision_llm
-    from skills.report.prompts import VISION_OCR_PROMPT
-    from tools.pdf import ocr_pdf
+    from skills.report.parse import parse_report
 
     row = report_analysis.load_report(report_id)
     if not row:
@@ -36,19 +34,8 @@ def process_ocr(report_id):
             report_analysis.mark_failed(row)
             return
         report_text.mark_ocr_pending(report_id)
-        task_progress(f"研报 #{report_id} 正在进行视觉 OCR")
-        try:
-            text = ocr_pdf(path, prompt=VISION_OCR_PROMPT, max_pages=None,
-                           vision_llm=get_vision_llm(), page_markers=True)
-        except OffPeakEnded:
-            raise
-        except Exception:
-            report_text.mark_ocr_failed(report_id)
-            raise
-        if not text:
-            report_text.mark_ocr_failed(report_id)
-            raise RuntimeError("OCR 未返回可用正文")
-        if not report_text.save_ocr_text(report_id, text):
+        # The layout parse fills the blocks of each page; whole-page OCR remains its fallback.
+        if not parse_report(report_id) and not _whole_page_ocr(report_id, path):
             return  # The attachment was deduplicated while OCR was running.
 
     from skills.report.skill import ReportSkill
@@ -57,3 +44,24 @@ def process_ocr(report_id):
     current = report_analysis.load_report(report_id)
     if current and not ReportSkill()._extract_one(current):
         logger.warning("研报 #%s OCR 后未保存新的分析结果", report_id)
+
+
+def _whole_page_ocr(report_id, path) -> bool:
+    """Read a scanned PDF page by page, the route of a file the layout parse could not handle."""
+    from harness.llm import get_vision_llm
+    from skills.report.prompts import VISION_OCR_PROMPT
+    from tools.pdf import ocr_pdf
+
+    task_progress(f"研报 #{report_id} 正在进行视觉 OCR")
+    try:
+        text = ocr_pdf(path, prompt=VISION_OCR_PROMPT, max_pages=None,
+                       vision_llm=get_vision_llm(), page_markers=True)
+    except OffPeakEnded:
+        raise
+    except Exception:
+        report_text.mark_ocr_failed(report_id)
+        raise
+    if not text:
+        report_text.mark_ocr_failed(report_id)
+        raise RuntimeError("OCR 未返回可用正文")
+    return bool(report_text.save_ocr_text(report_id, text))

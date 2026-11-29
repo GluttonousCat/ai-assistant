@@ -8,7 +8,8 @@ from collections import Counter
 from core.logger import get_logger
 
 logger = get_logger(__name__)
-_TABLE_LOCK = threading.Lock()
+# PyMuPDF table detection uses shared layout state, so callers serialize on it.
+TABLE_LOCK = threading.Lock()
 # PyMuPDF is not thread-safe, so the off-peak worker pool takes turns on it.
 FITZ_LOCK = threading.RLock()
 
@@ -90,8 +91,7 @@ def _layout_text(page) -> str:
         return ""
     try:
         rows = []
-        # PyMuPDF table detection uses shared layout state.
-        with _TABLE_LOCK:
+        with TABLE_LOCK:
             for table in page.find_tables().tables:
                 if table.row_count < 3 or table.col_count < 2:
                     continue

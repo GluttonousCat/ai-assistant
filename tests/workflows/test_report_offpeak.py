@@ -226,3 +226,16 @@ def test_all_day_downloader_spaces_attempts_and_backs_off_after_failures(monkeyp
     monkeypatch.setattr(service, "_wait", wait)
     asyncio.run(service._loop())
     assert [round(seconds) for seconds in waits] == [360, 720, 180, 60]
+
+
+def test_offpeak_report_is_parsed_before_it_is_analyzed(monkeypatch):
+    from workflows.reports import offpeak_jobs
+
+    order = []
+    monkeypatch.setattr("tools.finance.report_analysis.load_report",
+                        lambda _: order.append("load") or {"file_name": "note.pdf", "analysis_status": "none"})
+    monkeypatch.setattr("tools.finance.report_meta_analysis.analyze_report_meta", lambda _: order.append("meta"))
+    monkeypatch.setattr("skills.report.parse.parse_report", lambda _: order.append("parse") or False)
+    monkeypatch.setattr(offpeak_jobs, "_extract_batch", lambda *args: order.append("batch"))
+    offpeak_jobs._extract_report(7)
+    assert order == ["load", "meta", "parse", "batch"]

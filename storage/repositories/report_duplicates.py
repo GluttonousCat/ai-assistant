@@ -6,7 +6,7 @@ import unicodedata
 from core.helpers import is_chinese_translated
 from storage.pg import PgClient
 from storage.schema.connection import ddl_cursor
-from storage.schema.reports import DDL_REPORT_MERGED
+from storage.schema.reports import DDL_REPORT_MERGED, DDL_REPORT_PARSE
 
 
 def _original_name(name):
@@ -51,12 +51,14 @@ def _delete_row(pg, row):
              row["file_id"], row["report_id"]),
         )
     pg.execute("DELETE FROM fin.report_forecast WHERE report_id=%s", (row["report_id"],))
+    pg.execute("DELETE FROM fin.report_parse WHERE report_id=%s", (row["report_id"],))
     pg.execute("DELETE FROM fin.report_meta WHERE report_id=%s", (row["report_id"],))
 
 
 def merge():
     with ddl_cursor() as cur:
         cur.execute(DDL_REPORT_MERGED)
+        cur.execute(DDL_REPORT_PARSE)
     # A topic may contain independent PDFs or Word documents and a separate
     # commentary. Only attachment identity or a paired translation proves duplication.
     attachments = (
