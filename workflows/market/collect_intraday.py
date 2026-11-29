@@ -103,7 +103,7 @@ def _fetch_prefix(code, period, day, cutoff, now, factor_codes, stop=None):
 
 
 @contextmanager
-def _collect_halves(members, day, cutoff, now, factor_codes, workers):
+def _collect_halves(members, day, cutoff, now, factor_codes, workers, *, timeout=HALF_GRACE_SECONDS):
     """Fetch native pairs alongside the hourlies without advancing the EOD checkpoint."""
     codes = [m["ts_code"] for m in members]
     boundary = pd.Timestamp(f"{day} {cutoff}")
@@ -130,7 +130,7 @@ def _collect_halves(members, day, cutoff, now, factor_codes, workers):
         try:
             yield summary
             if jobs:
-                wait(jobs, timeout=HALF_GRACE_SECONDS)
+                wait(jobs, timeout=timeout)
         finally:
             stop.set()
             for future in jobs:

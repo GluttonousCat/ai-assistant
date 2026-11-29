@@ -74,10 +74,13 @@ def _legacy_followup(run_id, created_at):
 
 
 def dashboard():
+    from tools.market.trend_data import latest_half_probes
     report = intraday_report()
     if not report:
-        return None
+        probes = latest_half_probes()
+        return {"data": [], "as_of": None, "half_probes": probes} if probes else None
     public = {key: value for key, value in report.items() if key != "scan_status"}
+    public["half_probes"] = latest_half_probes()
     config = report.get("config") or {}
     if is_release_config(config):
         public["max_entry_risk_pct"] = entry_risk_limit(config)
@@ -95,6 +98,24 @@ def dashboard():
         statuses["filtered"] = statuses.get("filtered", 0) + removed
     return {**public, "data": candidates, "statuses": statuses,
             "minimum_score": RESONANCE_MIN_SCORE, "schedule": intraday_schedule()}
+
+
+def half_probe_chart(code, run_id, at):
+    from tools.market.trend_data import half_probe_report
+    report = half_probe_report(run_id)
+    event = next((e for e in report.get("data", []) if e["ts_code"] == code and e["at"] == at), None)
+    if not event:
+        raise LookupError("该轮没有对应的30F信号")
+    chart = chart_at_snapshot(code, report, "30F", at)
+    for bar in chart["data"]:
+        stamp = bar["bar_end"].replace("T", " ")[:19]
+        if stamp == at:
+            bar["probe_label"] = "放量上试"
+        elif event.get("price") and stamp == event.get("confirmed_at"):
+            bar["probe_label"] = "收盘确认"
+        elif stamp == event.get("invalidated_at"):
+            bar["probe_label"] = "支撑失守"
+    return chart
 
 
 def chart(code, run_id=None, timeframe="60F"):

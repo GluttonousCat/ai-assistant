@@ -8,6 +8,7 @@ import IndustryLabel from './IndustryLabel'
 import IntradayFollowUp from './IntradayFollowUp'
 import IntradayConfirmations from './IntradayConfirmations'
 import IntradayHalfHour from './IntradayHalfHour'
+import HalfProbeList from './HalfProbeList'
 import HourlyWatches from './HourlyWatches'
 import { compareStockScores, searchStockRows } from './stockList'
 import { opportunityFor } from './opportunities'
@@ -49,6 +50,7 @@ export default function IntradayWatch({ industries, query, onQueryChange }) {
             && Boolean(previous?.follow_up) === Boolean(next.follow_up)
             && Boolean(previous?.base_confirmations) === Boolean(next.base_confirmations)
             && previous?.half_hour_version === next.half_hour_version
+            && previous?.half_probes?.as_of === next.half_probes?.as_of
             && JSON.stringify(previous?.schedule) === JSON.stringify(next.schedule) ? previous : next)
           setError('')
         }
@@ -90,6 +92,7 @@ export default function IntradayWatch({ industries, query, onQueryChange }) {
     {working && <div className="intraday-job" role="status">正在{job.status === 'collecting' ? '采集' : '计算'} {job.run_id.replace('_', ' · ')}{progress?.total ? `：${progress.completed} / ${progress.total}只` : '…'}。完成后自动显示新名单。</div>}
     {job?.status === 'error' && <div className="trend-notice" role="status">本轮更新尚未完成，{job.attempts >= 3 ? '已达本轮重试上限，将等待下一时点' : '后台保留断点重试'}。下方仍为最近一次成功结果。</div>}
     {error && <div className="trend-notice error" role="alert">{error}</div>}
+    {report?.half_probes && <HalfProbeList report={report.half_probes} query={query} industries={industries} />}
     {busy && !report ? <div className="trend-placeholder">正在读取已发布盘中观察…</div> : !report?.as_of ? <div className="trend-placeholder">{report?.note || '等待离线采集与扫描完成。'}</div> : <>
       <div className="intraday-scope"><b>观察截止 {String(report.as_of).replace('T', ' ').slice(0, 16)}</b><span>今日已收盘{slots.length}根 60F · 日K背景截至 {String(report.daily_as_of).slice(0, 10)}</span><p>{report.score_scope}。{report.half_hour_version ? '30F 复核对应各自的信号时刻。' : '本轮未记录盘中 30F 复核。'}盘后核定次日候选与仓位。</p></div>
       {report.historical_replay && <p className="trend-notice" role="status">历史重算 <ScreenVersionBadge version={report.strategy_version || report.config?.release_label} />　本轮按当时已收盘的行情重新评分。{report.half_hour_version ? '30F 量价按各信号发生时刻回溯。' : ''}当时尚未发布本版盘后名单，历史跟踪缺少来源。</p>}

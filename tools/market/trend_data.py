@@ -76,6 +76,16 @@ def intraday_schedule():
     return scheduler_state()
 
 
+def latest_half_probes():
+    from storage.repositories.intraday_watch import latest_half_probes as read_latest
+    return read_latest()
+
+
+def half_probe_report(run_id):
+    from storage.repositories.intraday_watch import half_probe_report as read_round
+    return read_round(run_id)
+
+
 def refresh_freshness(snapshot=None):
     from datetime import datetime
     from zoneinfo import ZoneInfo

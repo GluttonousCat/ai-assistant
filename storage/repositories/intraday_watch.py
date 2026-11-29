@@ -11,6 +11,16 @@ def root():
     return Path(get_config().root_dir) / "output" / "market" / "intraday_watch"
 
 
+def latest_half_probes():
+    return read_json(root() / "half_probes" / "latest.json", strict=True) or None
+
+
+def half_probe_report(run_id):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_(1000|1030|1100|1130|1330|1400|1430|1500)", run_id):
+        raise ValueError("无效的30F轮次")
+    return read_json(root() / "half_probes" / f"{run_id}.json", strict=True)
+
+
 def _report_path(run_id=None):
     if run_id and not re.fullmatch(r"\d{4}-\d{2}-\d{2}_(1030|1130|1400|1500)", run_id):
         raise ValueError("盘中报告标识不合法")

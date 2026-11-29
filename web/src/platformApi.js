@@ -20,6 +20,7 @@ export const platformApi = {
   marketLimitBoard: (date, options) => request('GET', `/api/v1/market/limit-board${date ? `?${new URLSearchParams({ trade_date: date })}` : ''}`, undefined, options),
   marketFreshness: (options) => request('GET', '/api/v1/market/freshness', undefined, options),
   marketIntraday: (options = {}) => request('GET', '/api/v1/market/intraday', undefined, options),
+  halfProbeChart: (code, runId, at, options) => request('GET', `/api/v1/market/half-probes/${encodeURIComponent(code)}?${new URLSearchParams({ run_id: runId, at })}`, undefined, options),
   marketIntradayChart: (code, runId, timeframe = '60F', options = {}) => request('GET', `/api/v1/market/intraday/${encodeURIComponent(code)}?${new URLSearchParams({ run_id: runId, timeframe })}`, undefined, options),
   marketTracking: (date, options = {}) => request('GET', `/api/v1/market/tracking${date ? `?signal_date=${encodeURIComponent(date)}` : ''}`, undefined, options),
   marketTrackingEpisodes: (view = 'active', options = {}, cohort) => request('GET', `/api/v1/market/tracking/episodes?${new URLSearchParams(cohort ? { view, cohort } : { view })}`, undefined, options),

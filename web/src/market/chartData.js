@@ -32,6 +32,9 @@ export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabe
   switch (mode) {
     case 'tracking':
       return rows.flatMap((r) => {
+        if (timeframe === '30F' && r.probe_label) return [{
+          time: r.time, position: 'aboveBar', shape: 'circle', color: '#dfb671', text: r.probe_label,
+        }]
         if (r.tracking_signal) return [{
           time: r.time, position: 'aboveBar', shape: 'arrowDown', color: '#dfb671', text: referenceLabel,
         }]

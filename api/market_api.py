@@ -16,6 +16,7 @@ from skills.trend.chart_history import stock_chart as stock_detail
 from skills.trend.tracking import follow_up, follow_up_chart
 from skills.trend.episodes import episode_tracking
 from skills.trend.intraday import dashboard as intraday_dashboard, chart as intraday_chart
+from skills.trend.intraday import half_probe_chart
 
 market_router = APIRouter(prefix="/api/v1/market", tags=["market"])
 logger = get_logger(__name__)
@@ -45,6 +46,15 @@ async def market_limit_board(trade_date: date | None = None):
 async def market_intraday():
     result = await asyncio.to_thread(intraday_dashboard)
     return result or {"data": [], "as_of": None, "note": "尚未发布盘中观察结果，等待离线采集与扫描完成"}
+
+
+@market_router.get("/half-probes/{code}")
+async def market_half_probe_chart(code: str, run_id: str = Query(pattern=r"^\d{4}-\d{2}-\d{2}_(1000|1030|1100|1130|1330|1400|1430|1500)$"), at: str = Query(max_length=19)):
+    _validate_stock_code(code)
+    try:
+        return await asyncio.to_thread(half_probe_chart, code, run_id, at)
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from error
 
 
 @market_router.get("/intraday/{code}")
