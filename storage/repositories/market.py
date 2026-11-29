@@ -337,18 +337,21 @@ def save_audited_result(
     start: str,
     end: str,
     frame: pd.DataFrame | None,
+    *,
+    index: bool = False,
 ) -> dict:
     """Persist bars, then mark ok only when every traded day is complete.
 
-    The per-day expectation comes from stock.daily volume inside the same
-    short transaction; fetched bars are kept even when the checkpoint ends
-    up as error, so a later retry only fills what is really missing.
+    The per-day expectation comes from stock.daily volume (stock.index_daily
+    for an index) inside the same short transaction; fetched bars are kept even
+    when the checkpoint ends up as error, so a later retry only fills what is
+    really missing.
     """
     with PgClient() as pg:
         if frame is not None and not frame.empty:
             _upsert_bars(pg, frame)
         daily = pg.fetch_all(
-            """SELECT trade_date,vol FROM stock.daily
+            f"""SELECT trade_date,vol FROM {"stock.index_daily" if index else "stock.daily"}
             WHERE ts_code=%s AND trade_date BETWEEN %s AND %s ORDER BY trade_date""",
             (code, start, end),
         )
@@ -359,7 +362,8 @@ def save_audited_result(
         last = frame.bar_end.max().to_pydatetime() if rows else None
         _write_state(pg, code, period, source, start, end, status, rows, first, last, problem)
     return {"ts_code": code, "status": status, "rows": rows,
-            "amount_null": meta["amount_null"], "error": problem}
+            "amount_null": meta["amount_null"], "error": problem,
+            "first_bar": first, "last_bar": last}
 
 
 def save_closed_prefix(frame):

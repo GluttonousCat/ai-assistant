@@ -73,6 +73,18 @@ def normalize(frame: pd.DataFrame, source: str, code: str, period: int,
     return frame[columns].sort_values("bar_end").drop_duplicates("bar_end", keep="last").reset_index(drop=True)
 
 
+def drop_leading_partial_session(frame: pd.DataFrame, period: int) -> pd.DataFrame:
+    """Drop a rolling window's first session when it starts after the opening bar.
+
+    The supplier window begins at an arbitrary bar, so its first day holds only
+    trailing bars: real quotes that can never be completed into a full session.
+    """
+    opening = (pd.Timestamp("2000-01-01 09:30") + pd.Timedelta(minutes=period)).strftime("%H:%M")
+    if frame.empty or frame.bar_end.iloc[0].strftime("%H:%M") == opening:
+        return frame
+    return frame[frame.bar_end.dt.date > frame.bar_end.iloc[0].date()].reset_index(drop=True)
+
+
 def fetch_minute_history(source: str, code: str, period: int, *, start: str | None = None,
                          end: str | None = None, adjustment: str = "none") -> pd.DataFrame:
     """Fetch one stock/period. Call in an isolated worker, never a request event loop.

@@ -12,6 +12,9 @@ def isolate_index_sync(monkeypatch):
     # 30F repair hits the provider and PG; scheduler tests must stay offline.
     monkeypatch.setattr(scheduler, "_run_intraday_30f", lambda target: {"status": "complete"})
     monkeypatch.setattr("workflows.market.sync_intraday_30f.needs_sync", lambda target: False)
+    # The 15F index window does too; needs_sync reads PG before any run starts.
+    monkeypatch.setattr(scheduler, "_run_intraday_index", lambda target: {"status": "complete"})
+    monkeypatch.setattr("workflows.market.sync_intraday_index.needs_sync", lambda target: False)
 
 
 def test_next_slot_uses_shanghai_not_host_or_utc_clock(monkeypatch):
@@ -120,6 +123,27 @@ def test_startup_repairs_only_stale_index_and_keeps_retry_armed(monkeypatch):
     assert job._retry_target == target and job._retry_count == 1
 
 
+def test_startup_repairs_stale_index_15f_without_rebuilding_stock_snapshot(monkeypatch):
+    target = date(2026, 11, 18)
+    monkeypatch.setattr("jobs.refresh_market.needs_refresh", lambda _: False)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("a stale 15F index must not rebuild the stock snapshot")
+
+    monkeypatch.setattr("jobs.refresh_market.refresh", forbidden)
+    monkeypatch.setattr("workflows.market.sync_intraday_index.needs_sync", lambda day: day == target)
+    monkeypatch.setattr(scheduler.DailySyncScheduler, "_expected_latest_trade_date",
+                        staticmethod(lambda: target))
+    job = scheduler.DailySyncScheduler()
+    asyncio.run(job._catchup_if_missed())
+    assert job.last_result["intraday_15f_index"] == {"status": "complete"}
+    assert job._retry_count == 0
+
+
+STAGES = {"index_daily": "_run_index_incremental", "intraday_15f_index": "_run_intraday_index",
+          "intraday_30f": "_run_intraday_30f"}
+
+
 def test_retry_is_bounded_and_success_clears_it():
     job = scheduler.DailySyncScheduler()
     target = date(2026, 11, 13)
@@ -132,7 +156,7 @@ def test_retry_is_bounded_and_success_clears_it():
     assert job._retry_at is None and job._retry_count == 0
 
 
-@pytest.mark.parametrize("failed", ["index_daily", "intraday_30f"])
+@pytest.mark.parametrize("failed", list(STAGES))
 def test_market_stage_failure_preserves_sibling_result_and_schedules_retry(monkeypatch, failed):
     now = datetime(2026, 11, 19, 17, 5, tzinfo=refresh_clock.SHANGHAI)
     target = now.date()
@@ -145,15 +169,14 @@ def test_market_stage_failure_preserves_sibling_result_and_schedules_retry(monke
             raise TimeoutError(name)
         return {"status": "complete"}
 
-    monkeypatch.setattr(scheduler, "_run_index_incremental", lambda day: run("index_daily", day))
-    monkeypatch.setattr(scheduler, "_run_intraday_30f", lambda day: run("intraday_30f", day))
+    for name, attribute in STAGES.items():
+        monkeypatch.setattr(scheduler, attribute, lambda day, name=name: run(name, day))
     job = scheduler.DailySyncScheduler()
     result = asyncio.run(job._run_sync(include_financial=False, end=target, refresh_quotes=False))
 
-    assert calls == [("index_daily", target), ("intraday_30f", target)]
+    assert calls == [(name, target) for name in STAGES]
     assert result[failed] == {"status": "error", "error_type": "TimeoutError"}
-    sibling = "index_daily" if failed == "intraday_30f" else "intraday_30f"
-    assert result[sibling] == {"status": "complete"}
+    assert all(result[name] == {"status": "complete"} for name in STAGES if name != failed)
     assert job._retry_target == target
     assert job._retry_at == now + timedelta(minutes=30)
 

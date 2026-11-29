@@ -5,7 +5,21 @@ import sys
 import pandas as pd
 import pytest
 
-from tools.market.minute_history import _boundary, fetch_minute_history, normalize
+from tools.market.minute_history import (
+    _boundary, drop_leading_partial_session, fetch_minute_history, normalize,
+)
+
+
+def test_rolling_window_head_partial_session_is_dropped():
+    frame = normalize(pd.DataFrame({
+        "day": ["2026-05-29 14:45:00", "2026-05-29 15:00:00", "2026-06-01 09:45:00"],
+        "open": [1, 1, 1], "high": [1, 1, 1], "low": [1, 1, 1], "close": [1, 1, 1],
+        "volume": [1, 1, 1]}),
+        "akshare-sina", "000001.SH", 15, "none", None, None)
+    kept = drop_leading_partial_session(frame, 15)
+    assert kept.bar_end.tolist() == [pd.Timestamp("2026-06-01 09:45:00")]
+    assert drop_leading_partial_session(kept, 15) is kept
+    assert drop_leading_partial_session(frame.iloc[:0], 15).empty
 
 
 def test_eastmoney_lots_become_shares_and_date_end_is_inclusive():

@@ -80,6 +80,13 @@ def _run_intraday_30f(target: date) -> dict:
     return run_incremental(target)
 
 
+def _run_intraday_index(target: date) -> dict:
+    """Thread-pool entry: audited 15F index windows, isolated from the stock pipelines."""
+    from workflows.market.sync_intraday_index import run
+
+    return run(target)
+
+
 class DailySyncScheduler:
     """Daily incremental-sync scheduler."""
 
@@ -128,11 +135,12 @@ class DailySyncScheduler:
         self._retry_at = None
         if (result.get("status") != "complete"
                 or result.get("index_daily", {}).get("status", "complete") != "complete"
+                or result.get("intraday_15f_index", {}).get("status", "complete") != "complete"
                 or result.get("intraday_30f", {}).get("status", "complete") != "complete"):
             self._retry_count += 1
             if self._retry_count <= 3:
                 self._retry_at = _market_time() + timedelta(minutes=30)
-                logger.warning("股票、指数或30F行情未完成，30分钟后第%s次重试", self._retry_count)
+                logger.warning("股票、指数日K、15F指数或30F行情未完成，30分钟后第%s次重试", self._retry_count)
         else:
             self._retry_count = 0
 
@@ -151,6 +159,7 @@ class DailySyncScheduler:
                 result = {"status": "error", "error": str(error)}
         for key, label, run_stage in (
             ("index_daily", "指数日K同步", _run_index_incremental),
+            ("intraday_15f_index", "指数15分钟线", _run_intraday_index),
             ("intraday_30f", "30F分钟线增量", _run_intraday_30f),
         ):
             try:
@@ -234,16 +243,19 @@ class DailySyncScheduler:
     async def _resume_market(self, expected):
         from workflows.market.refresh import needs_refresh
         from workflows.market.sync_intraday_30f import needs_sync as needs_30f
+        from workflows.market.sync_intraday_index import needs_sync as needs_index_15f
         from tools.market.sync_index import pending_index_days
 
         missing = await asyncio.to_thread(needs_refresh, expected)
         missing_30f = await asyncio.to_thread(needs_30f, expected)
-        if missing or missing_30f or await asyncio.to_thread(pending_index_days, expected):
-            logger.info("行情自检: 补齐行情至 %s，需更新股票快照=%s，需补30F=%s",
-                        expected, missing, missing_30f)
+        missing_index_15f = await asyncio.to_thread(needs_index_15f, expected)
+        if (missing or missing_30f or missing_index_15f
+                or await asyncio.to_thread(pending_index_days, expected)):
+            logger.info("行情自检: 补齐行情至 %s，需更新股票快照=%s，需补30F=%s，需补15F指数=%s",
+                        expected, missing, missing_30f, missing_index_15f)
             await self._run_sync(include_financial=False, end=expected, refresh_quotes=missing)
         else:
-            logger.info("行情自检: 股票日K/60F/30F/快照与指数日K已完成至 %s", expected)
+            logger.info("行情自检: 股票日K/60F/30F/快照与指数日K/15F已完成至 %s", expected)
             self._record_retry(expected, {"status": "complete"})
 
     async def _loop(self):

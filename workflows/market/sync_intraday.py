@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+from functools import partial
 import json
 from pathlib import Path
 import time
@@ -19,6 +20,7 @@ from core.logger import get_logger
 from storage.schema.market import ensure_intraday_schema
 from storage.repositories import market as repository
 from tools.market.constituents import fetch_constituents, fetch_suspensions
+from tools.market.minute_history import drop_leading_partial_session
 from tools.market.sina_transport import fetch_sina_history
 
 logger = get_logger(__name__)
@@ -26,19 +28,24 @@ SOURCE = "akshare-sina"
 
 
 def sync_one(code: str, start: str, end: str, pace: float,
-             interval: int = 60, audited: bool = False) -> dict:
+             interval: int = 60, audited: bool = False, index: bool = False) -> dict:
     """Fetch one symbol and commit bars with its checkpoint atomically.
 
     audited=True additionally requires per-day completeness against stock.daily
-    before the checkpoint may say ok; fetched bars survive an error checkpoint.
+    (stock.index_daily when index=True) before the checkpoint may say ok;
+    fetched bars survive an error checkpoint. An index window also drops the
+    leading partial session of the supplier's rolling window.
     """
     frame = None
     last_error = None
-    saver = repository.save_audited_result if audited else repository.save_result
+    saver = (partial(repository.save_audited_result, index=index) if audited or index
+             else repository.save_result)
     for attempt in range(3):
         try:
             if frame is None:
                 frame = fetch_sina_history(code, start, end, period=interval)
+                if index:
+                    frame = drop_leading_partial_session(frame, interval)
             result = saver(code, interval, SOURCE, start, end, frame)
             time.sleep(pace)
             return result
