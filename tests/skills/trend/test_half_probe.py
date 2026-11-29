@@ -5,7 +5,7 @@ from skills.trend.half_probe import HALF_SLOTS, half_hour_probes
 
 DAY = "2026-11-27"
 PREV = "2026-11-26"
-POLICY = dict(risk_multiplier=.7, exposure_cap=.55, max_entry_risk_pct=5)
+POLICY = dict(state="balanced", risk_multiplier=.7, exposure_cap=.55, max_entry_risk_pct=5)
 
 
 def bars(slots):
@@ -24,7 +24,8 @@ def inputs():
 
 
 def signal(hour, half, slot, policy=POLICY):
-    return next(row for row in half_hour_probes(hour, half, DAY, slot, PREV, policy)
+    tape = {DAY + " 11:30:00": {"state": "neutral"}}
+    return next(row for row in half_hour_probes(hour, half, DAY, slot, PREV, policy, tape)
                 if row["at"].endswith("11:00:00"))
 
 

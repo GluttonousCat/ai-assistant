@@ -32,7 +32,7 @@ def sector_returns(r20, r5, industries):
     return result.loc[grouped.size().ge(4)]
 
 
-def allocation(signals, sectors, prior_entries, *, flat_probe=False, weak_index_probe=False):
+def allocation(signals, sectors, prior_entries, *, flat_probe=False, weak_index_probe=False, sentiment_context=False):
     """Return executable setups interleaved by rank in each independent lane."""
     leaders, gaps = [], []
     for stock, group in signals:
@@ -62,8 +62,9 @@ def allocation(signals, sectors, prior_entries, *, flat_probe=False, weak_index_
                     quality = min(1, depth) + min(1, held) + .1 * sig["evidence"]["close_location"]
                     gaps.append((quality, stock.code, sig))
     ranked = []
-    conditional = flat_probe and not prior_entries and not gaps
-    if leaders and (prior_entries or conditional):
+    sector_allowed = sentiment_context or prior_entries
+    conditional = flat_probe and not sector_allowed and not gaps
+    if leaders and (sector_allowed or conditional):
         f = pd.DataFrame(leaders)
         ranks = f[["sector20", "sector5", "relative", "effort", "location"]].rank(pct=True)
         f["priority"] = (.35 * ranks.sector20 + .25 * ranks.sector5 + .25 * ranks.relative

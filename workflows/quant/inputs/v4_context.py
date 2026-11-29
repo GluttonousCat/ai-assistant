@@ -23,7 +23,7 @@ class V4Context:
     prior_entries: frozenset[pd.Timestamp]
 
 
-def build_v4_context(payload):
+def build_v4_context(payload, *, sentiment_context=False):
     calendar = pd.DatetimeIndex(payload["sentiment_calendar"])
     days = pd.DatetimeIndex(payload["calendar"])
     if days.empty or not days.equals(
@@ -33,7 +33,8 @@ def build_v4_context(payload):
     scored = sentiment_cycle(payload["breadth"])
     prior = align_sentiment(scored, calendar, "prior")
     final = align_sentiment(scored, calendar, "after-close")
-    policies = session_policies(payload["market"], final, calendar, "v4", "after-close")
+    policies = session_policies(payload["market"], final, calendar, "v4", "after-close",
+                                sentiment_context=sentiment_context)
     allowed = prior.sentiment_score.gt(7) & prior.risk_off.eq(False)
     return V4Context(
         days + pd.Timedelta(hours=15),
@@ -42,7 +43,7 @@ def build_v4_context(payload):
     )
 
 
-def load_v4_context(folder):
+def load_v4_context(folder, *, sentiment_context=False):
     folder = Path(folder)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     meta = manifest["context"]
@@ -51,7 +52,7 @@ def load_v4_context(folder):
     content = (folder / meta["file"]).read_bytes()
     if sha256(content).hexdigest() != meta["sha256"]:
         raise ValueError("V4 market context changed after capture")
-    ctx = build_v4_context(pickle.loads(content))
+    ctx = build_v4_context(pickle.loads(content), sentiment_context=sentiment_context)
     if not ctx.clock.normalize().equals(pd.DatetimeIndex(manifest["calendar"])):
         raise ValueError("Frozen V4 portfolio sessions disagree")
     return ctx

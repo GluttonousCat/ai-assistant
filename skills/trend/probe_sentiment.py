@@ -1,6 +1,11 @@
 """Point-in-time participation across stocks and equally weighted industries."""
+from numbers import Real
+
 import numpy as np
 import pandas as pd
+
+
+PROBE_POLICY_REVISION = "stock-led-v2"
 
 
 def probe_market_tape(bars, members, previous, closes):
@@ -37,13 +42,15 @@ def probe_market_tape(bars, members, previous, closes):
                 sufficient = len(breadth) >= max(5, .8 * len(sector_sizes))
                 strong = bool(sufficient and advance.day >= .60 and advance.half > .50
                               and med.day > 0 and med.half > 0 and sector_share.day > .50 and sector_share.half > .50)
-                weak = (advance.day <= .30 and med.day <= -1) or (advance.half <= .25 and med.half <= -.6)
+                weak_day = advance.day <= .30 and med.day <= -1 and med.half < 0
+                weak_bar = advance.half <= .25 and med.half <= -.6
+                selling = (weak_day or weak_bar) and breadth.half.lt(0).mean() > .50
                 held = (sufficient and impulse_median is not None and med.day >= impulse_median
                         and advance.day >= .60 and sector_share.day > .50)
-                if weak:
-                    state = "stress"
-                elif not sufficient:
+                if not sufficient:
                     state = "insufficient"
+                elif selling:
+                    state = "stress"
                 elif impulse_median is not None and (strong or held):
                     state = "recovery"
                 else:
@@ -52,7 +59,9 @@ def probe_market_tape(bars, members, previous, closes):
                     impulse_median = float(med.day)
                 reading.update(state=state, advance_pct=round(100*advance.day, 2),
                                positive_bar_pct=round(100*advance.half, 2), median_pct=round(med.day, 3),
-                               industries=len(breadth), positive_industry_pct=round(100*sector_share.day, 2) if len(breadth) else None)
+                               median_bar_pct=round(med.half, 3), industries=len(breadth),
+                               positive_industry_pct=round(100*sector_share.day, 2) if len(breadth) else None,
+                               falling_industry_bar_pct=round(100*breadth.half.lt(0).mean(), 2) if len(breadth) else None)
         tape[str(pd.Timestamp(at))] = reading
         if reading["state"] not in {"improving", "recovery"}:
             impulse_median = None
@@ -60,8 +69,26 @@ def probe_market_tape(bars, members, previous, closes):
 
 
 def probe_policy(prior, state):
-    if not prior or prior.get("state") == "unknown" or state in {"stress", "insufficient"}:
-        return {**prior, "risk_multiplier": 0.}
-    if state == "recovery" and prior.get("risk_multiplier") == 0:
-        return {**prior, "risk_multiplier": .25, "exposure_cap": prior.get("exposure_cap") or .04}
-    return prior
+    """Size a confirmed breakout within the previous close's documented risk envelope."""
+    prior = prior or {}
+    multiplier = prior.get("risk_multiplier")
+    exposure = prior.get("exposure_cap")
+    distance = prior.get("max_entry_risk_pct")
+    valid_distance = isinstance(distance, Real) and not isinstance(distance, bool) and 0 < distance <= 10
+    valid_budget = all(isinstance(x, Real) and not isinstance(x, bool) and 0 <= x <= 1
+                       for x in (multiplier, exposure))
+    terms = dict(sizing_basis="blocked", pause_reason=None, risk_multiplier=0.,
+                 exposure_cap=exposure if valid_budget else 0., max_entry_risk_pct=distance if valid_distance else None)
+    if not prior.get("state") or prior["state"] == "unknown" or not valid_budget or not valid_distance:
+        terms["pause_reason"] = "unknown_policy"
+    elif exposure == 0:
+        terms["pause_reason"] = "zero_exposure"
+    elif state == "stress":
+        terms["pause_reason"] = "systemic_selloff"
+    elif state not in {"neutral", "improving", "recovery"}:
+        terms["pause_reason"] = "market_coverage"
+    elif multiplier == 0:
+        terms.update(sizing_basis="cautious_probe", risk_multiplier=.25)
+    else:
+        terms.update(sizing_basis="daily_budget", risk_multiplier=multiplier)
+    return terms

@@ -11,7 +11,7 @@ from core.local_state import file_lock, read_json, write_json
 from core.logger import get_logger
 from core.observability import observed
 from skills.trend.half_probe import HALF_SLOTS, half_hour_probes
-from skills.trend.probe_sentiment import probe_market_tape
+from skills.trend.probe_sentiment import PROBE_POLICY_REVISION, probe_market_tape
 from storage.repositories.intraday_watch import root
 from storage.repositories.trend import save_adjustments
 from tools.kline.calendar import get_last_trading_day, is_trading_day
@@ -97,6 +97,7 @@ def publish(day, slot, *, replay=False):
             event["name"] = names[event["ts_code"]]
         report = dict(as_of=stamp, daily_as_of=f"{previous} 15:00", run_id=path.stem, start=start,
                       historical_replay=replay, policy_source=source, market_tape=tape,
+                      prior_policy_state=policy.get("state"), probe_policy_revision=PROBE_POLICY_REVISION,
                       covered=covered, universe=len(members), data=events)
         write_json(path, report)
         if stamp >= latest.get("as_of", ""):

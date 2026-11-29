@@ -126,6 +126,30 @@ def test_missing_or_misaligned_sources_and_known_shock():
         session_policies(market, evidence, days, "v3")
 
 
+def test_cycle_only_changes_new_risk_after_a_majority_of_closed_sessions():
+    market, evidence, days = inputs(np.arange(100, 150), timing="after-close")
+    evidence.loc[days[-5:], "sentiment_score"] = [4, 4, 4, 7, 10]
+    plans = session_policies(market, evidence, days, "v4", "after-close", sentiment_context=True)
+    high, first_low, week_low = (plans[day] for day in days[[-6, -5, -1]])
+    assert first_low == replace(high, observed_date=first_low.observed_date)
+    assert week_low == replace(high, risk_multiplier=.35, observed_date=week_low.observed_date)
+    prefix = session_policies(market.iloc[:-2], evidence.iloc[:-2], days[:-2], "v4", "after-close",
+                              sentiment_context=True)
+    assert all(plans[day] == value for day, value in prefix.items())
+
+
+def test_context_policy_keeps_systemic_halt_and_missing_session_distinct():
+    market, evidence, days = inputs(np.arange(150, 100, -1), timing="after-close")
+    evidence.loc[days[-9:], "sentiment_score"] = 7
+    evidence.loc[days[-3], ["risk_off", "sentiment_score"]] = [True, np.nan]
+    plans = session_policies(market, evidence, days, "v4", "after-close", sentiment_context=True)
+    weak = plans[days[-4]]
+    assert weak.state == "defensive" and not weak.allow_add
+    assert weak.risk_multiplier == pytest.approx(.35 * .70)
+    assert plans[days[-3]].state == "halt" and plans[days[-3]].exposure_cap == 0
+    assert plans[days[-1]].state == "unknown" and plans[days[-1]].risk_multiplier == 0
+
+
 @pytest.mark.parametrize(
     "bad",
     [

@@ -35,7 +35,7 @@ def read_shard(bank, key):
     return pd.read_pickle(path)
 
 
-def prepare(panel, ref, receipt, output):
+def prepare(panel, ref, receipt, output=None, *, sentiment_context=False):
     spec = read_json(panel / "manifest.json", strict=True)
     for path, checksum in [(panel / "manifest.json", receipt["inputs"]["panel"]),
                            (panel / "limits/manifest.json", receipt["limits_sha256"]),
@@ -54,14 +54,16 @@ def prepare(panel, ref, receipt, output):
         events = read_shard(native, chunk["id"])
         stocks.extend(replace(s, signals=[*s.signals, *events[s.code]]) for s in batch)
     stocks = apply_execution_limits(stocks, panel)
-    ctx = load_v4_context(panel)
+    ctx = load_v4_context(panel, sentiment_context=sentiment_context)
     stocks, ctx, eligible, _ = select(panel, ref, stocks, ctx, spec, leadership=True, hourly_rotation=True,
-                                      max_entry_risk_pct=8.)
+                                      max_entry_risk_pct=8., sentiment_context=sentiment_context)
     stocks = attach_bars(panel, stocks)
     data = stocks, ctx, eligible
-    pending = output / "prepared_8.pending"
-    pd.to_pickle(data, pending)
-    pending.replace(output / "prepared_8.pkl")
+    if output is not None:
+        cache = output / ("prepared_8_sentiment.pkl" if sentiment_context else "prepared_8.pkl")
+        pending = cache.with_suffix(".pending")
+        pd.to_pickle(data, pending)
+        pending.replace(cache)
     return data
 
 

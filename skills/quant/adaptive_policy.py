@@ -136,7 +136,18 @@ def _policy(regime, score, shock):
     return _BALANCED
 
 
-def session_policies(market, aligned_sentiment, calendar, version, timing="prior"):
+def _context_policy(regime, cycle_score, shock):
+    """Use the cycle to size new risk; the observed index regime governs existing positions."""
+    if pd.isna(cycle_score):
+        return _policy(regime, np.nan, shock)
+    base = _policy(regime, 10.0, shock)
+    weight = _DEFENSIVE.risk_multiplier if cycle_score <= 4 else (
+        _BALANCED.risk_multiplier if cycle_score <= 7 else 1.0
+    )
+    return replace(base, risk_multiplier=base.risk_multiplier * weight)
+
+
+def session_policies(market, aligned_sentiment, calendar, version, timing="prior", *, sentiment_context=False):
     """Map decision dates to plans. Both inputs use the very same observed close.
 
     A plan dated D governs the next open. 'prior' uses D-1 and can already
@@ -169,9 +180,17 @@ def session_policies(market, aligned_sentiment, calendar, version, timing="prior
         raise ValueError("Undated sentiment evidence")
     regime_at_close = _index_regimes(market, days, version)
     regime = expected.map(regime_at_close).fillna("unknown")
+    if sentiment_context:
+        scores = evidence.sentiment_score
+        if (scores.notna() & ~scores.between(0, 10)).any():
+            raise ValueError("Invalid sentiment score")
+        cycle = scores.rolling(5, min_periods=5).median()
     result = {}
     for day, row in evidence.iterrows():
-        policy = _policy(regime.at[day], row.sentiment_score, row.risk_off)
+        if sentiment_context:
+            policy = _context_policy(regime.at[day], cycle.at[day], row.risk_off)
+        else:
+            policy = _policy(regime.at[day], row.sentiment_score, row.risk_off)
         reference = expected.at[day]
         result[day] = replace(
             policy,

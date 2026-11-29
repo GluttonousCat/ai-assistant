@@ -81,21 +81,22 @@ def half_hour_probes(hour, half, day, cutoff, previous_day, policy, market_tape=
                 continue
             stop = bar.low - .35 * nxt.atr
             risk = 100 * (1 - stop / nxt.close)
-            terms = policy
-            if market_tape is not None:
-                state = market_tape.get(str(confirmation), {}).get("state", "insufficient")
-                terms = probe_policy(policy, state)
-                event.update(market_state=state, market_as_of=str(confirmation))
-            limit = min(5 if family == "trend_pullback" else 8, terms.get("max_entry_risk_pct", 8))
+            state = (market_tape or {}).get(str(confirmation), {}).get("state", "insufficient")
+            terms = probe_policy(policy, state)
+            family_limit = 5 if family == "trend_pullback" else 8
+            limit = min(family_limit, terms["max_entry_risk_pct"] or family_limit)
+            event.update(market_state=state, market_as_of=str(confirmation),
+                         sizing_basis=terms["sizing_basis"], pause_reason=terms["pause_reason"],
+                         risk_multiplier=terms["risk_multiplier"])
             event.update(stop=round(stop / scale, 3), price=round(nxt.close / scale, 3),
                          risk_pct=round(risk, 2), risk_limit_pct=limit, confirmation_ratio=round(nxt.effort, 2))
             if not 0 < risk <= limit:
                 event["state"] = "risk"
-            elif not terms.get("risk_multiplier") or not terms.get("exposure_cap"):
+            elif terms["pause_reason"]:
                 event["state"] = "policy"
             else:
-                event.update(state="trial", position_pct=round(min(4., 100*.35/risk,
-                    100*terms["exposure_cap"]) * min(1.,terms["risk_multiplier"]), 2))
+                size = min(4., 100 * .35 / risk, 100 * terms["exposure_cap"]) * terms["risk_multiplier"]
+                event.update(state="trial", position_pct=round(size, 2))
                 event["trial_at_confirmation_pct"] = event["position_pct"]
             later = indexed.loc[indexed.index > confirmation]
             if event["state"] == "trial" and not later.empty:

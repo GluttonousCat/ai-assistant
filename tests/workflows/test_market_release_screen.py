@@ -55,6 +55,8 @@ def test_closing_allocation_interleaves_lanes_without_changing_watch_scores():
     assert orders[leader[0].code]["score"] > orders[gap[0].code]["score"]
     assert orders[leader[0].code]["evidence"]["screen_score"] == leader[1][0]["score"] == 81
     assert set(allocation([leader, gap], stats, False)) == {"000001.SZ"}
+    assert allocation([leader, gap], stats, False, sentiment_context=True) == orders
+    assert not allocation([leader], stats.assign(b20=.25), False, sentiment_context=True)
     assert allocation([leader, gap], stats, False, flat_probe=True) == allocation([leader, gap], stats, False)
     assert allocation([leader], stats, True, flat_probe=True) == allocation([leader], stats, True)
     second = setup("600002.SH", None, "strong", [10]*21, [10]*21, [10]*21, [10]*21)
@@ -63,6 +65,7 @@ def test_closing_allocation_interleaves_lanes_without_changing_watch_scores():
     assert backup[leader[0].code]["evidence"]["flat_probe_only"]
     assert not allocation([leader], stats.assign(b20=.25), False, flat_probe=True)
     weak = setup("600003.SH", None, "weak", [10]*21, [10]*21, [10]*21, [10]*21)
+    assert not allocation([weak], stats, False, sentiment_context=True)
     trial = allocation([weak, gap], stats, True, weak_index_probe=True)
     assert trial[weak[0].code]["evidence"]["half_probe"]
     assert trial[gap[0].code]["evidence"] == orders[gap[0].code]["evidence"]

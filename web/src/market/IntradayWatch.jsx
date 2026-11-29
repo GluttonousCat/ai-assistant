@@ -51,6 +51,7 @@ export default function IntradayWatch({ industries, query, onQueryChange }) {
             && Boolean(previous?.base_confirmations) === Boolean(next.base_confirmations)
             && previous?.half_hour_version === next.half_hour_version
             && previous?.half_probes?.as_of === next.half_probes?.as_of
+            && previous?.half_probes?.probe_policy_revision === next.half_probes?.probe_policy_revision
             && JSON.stringify(previous?.schedule) === JSON.stringify(next.schedule) ? previous : next)
           setError('')
         }
