@@ -7,10 +7,11 @@ import ScreenVersionBadge from './ScreenVersionBadge'
 import IndustryLabel from './IndustryLabel'
 import IntradayFollowUp from './IntradayFollowUp'
 import IntradayConfirmations from './IntradayConfirmations'
+import IntradayHalfHour from './IntradayHalfHour'
 import HourlyWatches from './HourlyWatches'
 import { compareStockScores, searchStockRows } from './stockList'
 import { opportunityFor } from './opportunities'
-import TrendChart from './TrendChart'
+import TrendChart, { ChartPeriods } from './TrendChart'
 import './intraday.css'
 
 const EMPTY = []
@@ -47,6 +48,7 @@ export default function IntradayWatch({ industries, query, onQueryChange }) {
           setReport((previous) => previous?.run_id === next.run_id && previous?.created_at === next.created_at
             && Boolean(previous?.follow_up) === Boolean(next.follow_up)
             && Boolean(previous?.base_confirmations) === Boolean(next.base_confirmations)
+            && previous?.half_hour_version === next.half_hour_version
             && JSON.stringify(previous?.schedule) === JSON.stringify(next.schedule) ? previous : next)
           setError('')
         }
@@ -83,14 +85,14 @@ export default function IntradayWatch({ industries, query, onQueryChange }) {
   const progress = job?.progress
 
   return <section className="intraday-watch">
-    <header className="intraday-header"><div><h2>盘中60F观察</h2><p>交易日四次更新已收盘60F，观察结构演变，等待盘后复核。</p></div><button className="btn ghost" disabled={busy} onClick={() => setRevision((v) => v + 1)}>{busy ? '读取中…' : '刷新观察结果'}</button></header>
+    <header className="intraday-header"><div><h2>盘中60F观察</h2><p>交易日四次更新，跟踪 60F 结构与两根原生 30F 的量价表现。</p></div><button className="btn ghost" disabled={busy} onClick={() => setRevision((v) => v + 1)}>{busy ? '读取中…' : '刷新观察结果'}</button></header>
     <div className="intraday-sessions" aria-label="60F自动更新时间">{SLOTS.map((slot) => <span key={slot} className={slots.includes(slot) ? 'complete' : ''}><b>{slot}</b><small>收盘</small></span>)}<p>收盘2分钟后开始更新 · 页面每分钟检查新结果</p></div>
     {working && <div className="intraday-job" role="status">正在{job.status === 'collecting' ? '采集' : '计算'} {job.run_id.replace('_', ' · ')}{progress?.total ? `：${progress.completed} / ${progress.total}只` : '…'}。完成后自动显示新名单。</div>}
     {job?.status === 'error' && <div className="trend-notice" role="status">本轮更新尚未完成，{job.attempts >= 3 ? '已达本轮重试上限，将等待下一时点' : '后台保留断点重试'}。下方仍为最近一次成功结果。</div>}
     {error && <div className="trend-notice error" role="alert">{error}</div>}
     {busy && !report ? <div className="trend-placeholder">正在读取已发布盘中观察…</div> : !report?.as_of ? <div className="trend-placeholder">{report?.note || '等待离线采集与扫描完成。'}</div> : <>
-      <div className="intraday-scope"><b>观察截止 {String(report.as_of).replace('T', ' ').slice(0, 16)}</b><span>今日已收盘{slots.length}根 · 日K背景截至 {String(report.daily_as_of).slice(0, 10)}</span><p>{report.score_scope}。所有记录均为观察，等待盘后30F量价与仓位复核。</p></div>
-      {report.historical_replay && <p className="trend-notice" role="status">历史重算 · {report.config?.release_label}。本轮按当时已收盘的行情重新评分。当时尚未发布本版盘后名单，历史跟踪缺少来源。</p>}
+      <div className="intraday-scope"><b>观察截止 {String(report.as_of).replace('T', ' ').slice(0, 16)}</b><span>今日已收盘{slots.length}根 60F · 日K背景截至 {String(report.daily_as_of).slice(0, 10)}</span><p>{report.score_scope}。{report.half_hour_version ? '30F 复核对应各自的信号时刻。' : '本轮未记录盘中 30F 复核。'}盘后核定次日候选与仓位。</p></div>
+      {report.historical_replay && <p className="trend-notice" role="status">历史重算 · {report.config?.release_label}。本轮按当时已收盘的行情重新评分。{report.half_hour_version ? '30F 量价按各信号发生时刻回溯。' : ''}当时尚未发布本版盘后名单，历史跟踪缺少来源。</p>}
       <MarketBreadth value={report.market_breadth} />
       <div className="intraday-filters intraday-search">
         <label htmlFor="intraday-stock-search">查找标的</label>
@@ -114,15 +116,16 @@ export default function IntradayWatch({ industries, query, onQueryChange }) {
       <div className="intraday-filters"><select aria-label="盘中机会类型" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">全部机会</option><option value="trend_pullback">趋势回调</option><option value="base_rebound">底部反转</option></select><select aria-label="盘中观察阶段" value={stage} onChange={(e) => setStage(e.target.value)}><option value="">全部观察</option><option value="new">今日新达标</option><option value="continued">其他观察</option></select><span>{rows.length}只 · 免费网页行情快照，非实时推送</span></div>
       <div className="trend-workspace">
         <div className="trend-stock-panel"><div className="trend-list-heading">评分 ＞{report.minimum_score} · 从高到低</div><div className="trend-stock-list">
-          {rows.map((r) => <div key={r.ts_code} className={`trend-stock-row ${r.ts_code === code ? 'selected' : ''}`}><button className="trend-stock-select" onClick={() => setCode(r.ts_code)}><span><span className="stock-name-line"><b>{r.name}</b><IndustryLabel code={r.ts_code} industries={industries} /></span><small>{r.ts_code} · {r.board}</small><OpportunityBadge value={r} /><small>{observationLabel(r)}{r.trend60.age_bars != null && ` · 第${r.trend60.age_bars}根`}</small></span><span><b>{r.score.toFixed(2)}<small>/ {report.score_scale || 80}分</small></b><small>风险 {r.risk_pct.toFixed(2)}%</small></span></button></div>)}
+          {rows.map((r) => <div key={r.ts_code} className={`trend-stock-row ${r.ts_code === code ? 'selected' : ''}`}><button className="trend-stock-select" onClick={() => setCode(r.ts_code)}><span><span className="stock-name-line"><b>{r.name}</b><IndustryLabel code={r.ts_code} industries={industries} /></span><small>{r.ts_code} · {r.board}</small><OpportunityBadge value={r} /><small>{observationLabel(r)}{r.trend60.age_bars != null && ` · 第${r.trend60.age_bars}根`}</small></span><span><b>{r.score.toFixed(2)}<small>/ {report.score_scale || 80}分</small></b><small>风险 {r.risk_pct.toFixed(2)}%</small><IntradayHalfHour value={r.confirmation_30f} /></span></button></div>)}
           {!rows.length && <div className="intraday-empty">没有符合本次条件的观察候选。</div>}
         </div></div>
         <div className="trend-detail-panel">
           {selected ? <><header className="intraday-selected"><div><h3>{selected.name} <small>{selected.ts_code}</small><IndustryLabel code={selected.ts_code} industries={industries} /></h3><p>{selected.parent_trend_label} · {selected.local_trigger_label}</p></div><OpportunityBadge value={selected} /></header>
             <div className="intraday-two-bars">{selected.today_bars.map((r) => <div key={r.bar_end}><span>{r.bar_end.slice(11, 16)} · 已收盘</span><strong className={r.close >= r.open ? 'up' : 'down'}>{r.close.toFixed(2)}</strong><small>开 {r.open.toFixed(2)} · 高 {r.high.toFixed(2)} · 低 {r.low.toFixed(2)}</small></div>)}<div><span>60F结构参考</span><strong>{selected.stop_price.toFixed(2)}</strong><small>风险距离 {selected.risk_pct.toFixed(2)}% · 非成交指令</small></div></div>
             <p className="intraday-reason">{selected.reason}</p>
-            <div className="trend-chart-toolbar"><div className="trend-chart-period" role="group" aria-label="盘中图表周期"><button className={timeframe === '60F' ? 'on' : ''} onClick={() => setTimeframe('60F')}>60F</button><button className={timeframe === '1D' ? 'on' : ''} onClick={() => setTimeframe('1D')}>日K</button></div><button className="trend-chart-reset" onClick={() => setReset((v) => v + 1)}>查看最近</button><button className="trend-chart-reset" onClick={() => setFocus((v) => v + 1)}>定位结构起点</button><span>拖动平移 · 滚轮缩放 · 触屏双指缩放</span></div>
-            <p className="intraday-chart-note">{timeframe === '1D' ? '近5年完整日K背景' : `60F截至 ${String(report.as_of).slice(0, 16)}`} · 同一真实前复权基准 · 金色标记为60F结构起点，非入场确认。</p>
+            <IntradayHalfHour value={selected.confirmation_30f} detail />
+            <div className="trend-chart-toolbar"><ChartPeriods value={timeframe} onChange={setTimeframe} periods={['30F', '60F', '1D']} label="盘中图表周期" /><button className="trend-chart-reset" onClick={() => setReset((v) => v + 1)}>查看最近</button><button className="trend-chart-reset" onClick={() => setFocus((v) => v + 1)}>定位结构起点</button><span>拖动平移 · 滚轮缩放 · 触屏双指缩放</span></div>
+            <p className="intraday-chart-note">{timeframe === '1D' ? '近5年完整日K背景' : `${timeframe} 截至 ${String(report.as_of).replace('T', ' ').slice(0, 16)}`} · 前复权 · {timeframe === '30F' ? '金色标记对应 60F 结构出现时收盘的第二根半小时线。' : '金色标记对应 60F 结构起点。'}</p>
             <div className="intraday-chart-canvas trend-chart-viewport">
               <TrendChart data={detail?.data || EMPTY} instrumentKey={`${report.run_id}:${code}:${timeframe}`} timeframe={timeframe} config={detail?.config || OBSERVATION} stop={detail ? selected.stop_price : null} stopLabel="60F结构参考" referenceLabel="结构起点" resetView={reset} focusSignal={focus} />
               {!detail && !chartError && <div className="trend-chart-overlay"><span className="trend-chart-spinner" />正在读取本次K线快照…</div>}

@@ -109,15 +109,15 @@ def previous_screen_breadth(start, end):
     return {**((seed or {}).get("days") or {}), **{str(r["day"]): r["advance"] for r in rows}}
 
 
-def inputs(codes: list[str], start: str, end: str):
+def inputs(codes: list[str], start: str, end: str, *, interval: int = 60):
     with PgClient(read_only=True) as pg:
         return pg.fetch_df_stream(
             """SELECT b.ts_code,b.bar_end,b.open,b.high,b.low,b.close,b.volume,b.amount,f.adj_factor
             FROM stock.intraday_bar b LEFT JOIN stock.adj_factor f
             ON f.ts_code=b.ts_code AND f.trade_date=b.bar_end::date
-            WHERE b.ts_code=ANY(%s) AND b.interval_minutes=60 AND b.source='akshare-sina' AND b.adjustment='none'
+            WHERE b.ts_code=ANY(%s) AND b.interval_minutes=%s AND b.source='akshare-sina' AND b.adjustment='none'
             AND b.bar_end>=%s::date AND b.bar_end<=%s::timestamp ORDER BY b.ts_code,b.bar_end""",
-            (codes, start, end),
+            (codes, interval, start, end),
         )
 
 

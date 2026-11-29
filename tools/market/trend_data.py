@@ -16,6 +16,10 @@ def scan_inputs(codes, start, end):
     return repository.inputs(codes, start, end)
 
 
+def scan_half_inputs(codes, start, cutoff):
+    return repository.inputs(codes, start, cutoff, interval=30)
+
+
 def scan_daily_inputs(codes, start, end):
     return repository.daily_inputs(codes, start, end)
 
@@ -109,7 +113,7 @@ def adjusted_daily_bars(code, start, end):
     return scan_daily_inputs([code], start, end)
 
 
-def adjust_prices(frame):
+def adjust_prices(frame, *, require_amount=True):
     """Rebase to last observed factor; missing factors are never forward-filled.
 
     Using only factors attached to observed bar dates prevents ex-rights gaps
@@ -124,8 +128,11 @@ def adjust_prices(frame):
         f[field] = pd.to_numeric(f[field], errors="coerce")
     import numpy as np
 
+    required = ["open", "high", "low", "close", "volume"]
+    if require_amount:
+        required.append("amount")
     if (
-        not np.isfinite(f[["open", "high", "low", "close", "volume", "amount"]])
+        not np.isfinite(f[required])
         .all()
         .all()
         or (f[["open", "high", "low", "close"]] <= 0).any().any()

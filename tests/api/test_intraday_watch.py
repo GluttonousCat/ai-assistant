@@ -37,4 +37,6 @@ def test_chart_parameters_and_report_identity_are_checked(monkeypatch):
     assert not seen
     assert c.get("/api/v1/market/intraday/600000.SH?run_id=2026-11-17_1130").status_code == 200
     assert c.get("/api/v1/market/intraday/600000.SH?run_id=2026-11-17_1500&timeframe=1D").status_code == 200
-    assert seen == [("600000.SH", "2026-11-17_1130", "60F"), ("600000.SH", "2026-11-17_1500", "1D")]
+    assert c.get("/api/v1/market/intraday/600000.SH?run_id=2026-11-17_1130&timeframe=30F").status_code == 200
+    assert seen == [("600000.SH", "2026-11-17_1130", "60F"), ("600000.SH", "2026-11-17_1500", "1D"),
+                    ("600000.SH", "2026-11-17_1130", "30F")]

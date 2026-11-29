@@ -15,7 +15,7 @@ from skills.trend.intraday_followup import build_followup, visible_followup
 from skills.trend.mtf import MtfConfig, minute_context
 from skills.trend.parent_context import annotate_summary
 from skills.trend.chart_history import five_year_start
-from tools.market.trend_data import adjust_prices, intraday_report, intraday_schedule, scan_inputs, scan_daily_inputs
+from tools.market.trend_data import adjust_prices, intraday_report, intraday_schedule, scan_inputs, scan_daily_inputs, scan_half_inputs
 
 logger = get_logger(__name__)
 
@@ -98,8 +98,8 @@ def dashboard():
 
 
 def chart(code, run_id=None, timeframe="60F"):
-    if timeframe not in ("1D", "60F"):
-        raise ValueError("仅支持日K与60F")
+    if timeframe not in ("1D", "60F", "30F"):
+        raise ValueError("仅支持日K、60F与30F")
     # Read the requested archive even while the next session is being published.
     report = intraday_report(run_id)
     if not report:
@@ -120,11 +120,12 @@ def chart_at_snapshot(code, report, timeframe="60F", origin=None):
     if daily_cutoff >= cutoff.normalize():
         raise ValueError("盘中日K背景必须早于当天")
     start = report.get("start", "2026-01-01")
-    raw = scan_inputs([code], start, str(cutoff))
+    read_bars = scan_half_inputs if timeframe == "30F" else scan_inputs
+    raw = read_bars([code], start, str(cutoff))
     raw = raw[pd.to_datetime(raw.bar_end) <= cutoff].copy() if not raw.empty else raw
-    minute, issue = adjust_prices(raw)
+    minute, issue = adjust_prices(raw, require_amount=timeframe != "30F")
     if issue or pd.Timestamp(minute.bar_end.max()) != cutoff:
-        return {"data": [], "issue": issue or "该时点60F不完整"}
+        return {"data": [], "issue": issue or f"该时点{'30F' if timeframe == '30F' else '60F'}不完整"}
     frame = minute
     if timeframe == "1D":
         begin = five_year_start(str(daily_cutoff))
@@ -161,7 +162,7 @@ def chart_at_snapshot(code, report, timeframe="60F", origin=None):
     for bar in bars:
         bar["eligible"] = False
         bar["tracking_signal"] = bool(origin) and (pd.Timestamp(bar["bar_end"]) == pd.Timestamp(origin)
-                                                   if timeframe == "60F" else str(bar["bar_end"])[:10] == str(origin)[:10])
+                                                   if timeframe != "1D" else str(bar["bar_end"])[:10] == str(origin)[:10])
     return {"run_id": report["run_id"], "code": code, "as_of": str(cutoff),
             "daily_as_of": str(daily_cutoff), "timeframe": timeframe, "data": bars,
             "config": {"selection_mode": "tracking"}, "history_years": 5 if timeframe == "1D" else None}

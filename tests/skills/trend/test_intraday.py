@@ -128,6 +128,22 @@ def test_interactive_chart_is_frozen_at_requested_slot_and_uses_true_factor_anch
     assert daily.close.iloc[0] == 20. and minute.close.iloc[0] == 20.
 
 
+def test_half_hour_chart_uses_native_bars_and_marks_only_the_origin(monkeypatch):
+    bars = pd.DataFrame({"bar_end": pd.to_datetime(["2026-11-16 15:00", "2026-11-17 10:00",
+                                                     "2026-11-17 10:30", "2026-11-17 11:00"]),
+                         "open": [20., 10., 10.2, 10.4], "close": [20., 10.2, 10.4, 10.6],
+                         "high": [21., 10.3, 10.5, 10.7], "low": [19., 9.9, 10., 10.2],
+                         "adj_factor": [1., 2., 2., 2.], "amount": [1.e6, None, 1.e6, 1.e6], "volume": 100_000.})
+    monkeypatch.setattr(intraday, "scan_half_inputs", lambda *args: bars)
+    monkeypatch.setattr(intraday, "scan_inputs", lambda *args: pytest.fail("Expected native 30F"))
+    report = dict(run_id="2026-11-17_1030", as_of="2026-11-17 10:30", daily_as_of="2026-11-16 15:00")
+    result = intraday.chart_at_snapshot("600000.SH", report, "30F", report["as_of"])
+    assert [r["close"] for r in result["data"]] == [10., 10.2, 10.4]
+    assert result["data"][1]["amount"] is None
+    assert [r["tracking_signal"] for r in result["data"]] == [False, False, True]
+    assert result["timeframe"] == "30F" and result["run_id"] == report["run_id"]
+
+
 def test_chart_does_not_interpolate_missing_today_factor(monkeypatch):
     minute, _ = inputs()
     minute.loc[2, "adj_factor"] = None

@@ -26,6 +26,13 @@ function applyRange(state, range, isCurrent) {
   }))
 }
 
+export function ChartPeriods({ value, onChange, periods, label }) {
+  return <div className="trend-chart-period" role="group" aria-label={label}>
+    {periods.map((period) => <button key={period} type="button" aria-pressed={period === value}
+      className={period === value ? 'on' : ''} onClick={() => onChange(period)}>{period === '1D' ? '日K' : period}</button>)}
+  </div>
+}
+
 const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLabel = '参考止损', referenceLabel = '入选日', config, timeframe = '60F', resetView = 0, focusSignal = 0 }) {
   const host = useRef(null)
   const api = useRef(null)
@@ -119,7 +126,7 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
 
   useEffect(() => {
     api.current.chart.applyOptions({
-      timeScale: { timeVisible: timeframe === '60F', secondsVisible: false, minBarSpacing: timeframe === '1D' ? .1 : 2, tickMarkFormatter: (time) => timeLabel(time, timeframe) },
+      timeScale: { timeVisible: timeframe !== '1D', secondsVisible: false, minBarSpacing: timeframe === '1D' ? .1 : 2, tickMarkFormatter: (time) => timeLabel(time, timeframe) },
       localization: { timeFormatter: (time) => timeLabel(time, timeframe) },
     })
   }, [timeframe])
@@ -184,7 +191,7 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
     </div>
     {isReleaseMode(config?.selection_mode) && timeframe === '1D' ? <div className="trend-signal-legend">切换到 60F 可查看本版观察与入场候选</div> :
       config?.selection_mode !== 'tracking' && <div className="trend-signal-legend" aria-label="信号类型图例"><OpportunityBadge value="trend_pullback" /><OpportunityBadge value="base_rebound" /><span>{isReleaseMode(config?.selection_mode) ? '圆点为观察 · 方块为盘后入场候选 · 箭头为全池回测买卖' : '箭头 / 方块为确认 · 圆点为观察 · 灰色为起势背景'}</span></div>}
-    <div ref={host} className="trend-chart" aria-label={`${timeframe === '1D' ? '日K' : '60分钟K线'}、均线及成交量，可拖动缩放`} />
+    <div ref={host} className="trend-chart" role="img" aria-label={`${timeframe === '1D' ? '日K' : timeframe === '30F' ? '30分钟K线' : '60分钟K线'}、均线及成交量，可拖动缩放`} />
   </>
 })
 

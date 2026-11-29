@@ -48,7 +48,7 @@ async def market_intraday():
 
 
 @market_router.get("/intraday/{code}")
-async def market_intraday_chart(code: str, run_id: str = Query(pattern=r"^\d{4}-\d{2}-\d{2}_(1030|1130|1400|1500)$"), timeframe: Literal["1D", "60F"] = "60F"):
+async def market_intraday_chart(code: str, run_id: str = Query(pattern=r"^\d{4}-\d{2}-\d{2}_(1030|1130|1400|1500)$"), timeframe: Literal["1D", "60F", "30F"] = "60F"):
     _validate_stock_code(code)
     try:
         return await asyncio.to_thread(intraday_chart, code, run_id, timeframe)

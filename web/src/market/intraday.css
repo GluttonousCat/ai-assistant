@@ -45,6 +45,11 @@
 .hourly-watch-pages button:disabled { opacity:.45; }
 .hourly-watch-event time { color:#dfb671; font-variant-numeric:tabular-nums; }
 .hourly-watch-row .hourly-score { color:#cfae79; }
+.intraday-half-badge { display:inline-block; width:fit-content; max-width:100%; padding:2px 7px; border-radius:4px; background:#26231e; color:#bdb4a5; font-size:11px; line-height:1.5; }
+.intraday-half-badge[data-status="follow_through"], .intraday-half-badge[data-status="quiet_hold"] { background:#302719; color:#e8c282; }
+.intraday-half-badge[data-status="supply_pressure"] { background:#382420; color:#f0b19e; }
+.trend-stock-select .intraday-half-badge { margin-top:6px; }
+.intraday-watch .intraday-half-detail { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:10px 0; color:#b1a493; font-size:12px; font-variant-numeric:tabular-nums; }
 @media (max-width:650px) {
   .intraday-confirmation-row { display:grid; grid-template-columns:minmax(0,1fr) auto; }
   .intraday-confirmation-row .stock-name-line { grid-column:1/-1; }

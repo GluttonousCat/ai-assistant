@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ConfirmationChart } from './IntradayConfirmations'
 import IndustryLabel from './IndustryLabel'
+import IntradayHalfHour from './IntradayHalfHour'
 
 const PAGE_SIZE = 8
 const number = (value) => Number.isFinite(value) ? value.toFixed(2) : '—'
@@ -40,6 +41,7 @@ export default function HourlyWatches({ rows, runId, version, industries, scores
           <span className="stock-name-line"><b>{row.name}</b><small>{row.ts_code}</small><IndustryLabel code={row.ts_code} industries={industries} />
             {scores.has(row.ts_code) && <small className="hourly-score">本轮评分 {number(scores.get(row.ts_code))}</small>}</span>
           <span className="hourly-watch-event"><time dateTime={row.at}>{clock}</time> {row.label}</span>
+          <IntradayHalfHour value={row.confirmation_30f} />
           <span>同时段量比 {number(row.volume_ratio)}×</span>
           <span className={withinRisk === false ? 'confirmation-over-limit' : ''}>结构风险 {number(row.risk_pct)}%{row.max_entry_risk_pct != null && ` / 上限 ${row.max_entry_risk_pct}%`}{withinRisk === false ? ' · 超限' : withinRisk === true ? ' · 限内' : ''}</span>
           <span className="confirmation-chart-toggle">{open ? '收起图表' : '查看 60F'}</span></button>

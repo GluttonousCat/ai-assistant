@@ -1,6 +1,6 @@
 """Rank a collected closed prefix; official EOD scans and email state stay intact."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from html import escape
@@ -21,6 +21,7 @@ from skills.trend.resonance import MODE, describe, entry_risk_limit, score_setup
 from workflows.market.resonance import market_context
 from skills.trend.screen_version import is_release_config
 from skills.trend.intraday import mark_watch_entries, observe, rank_candidates
+from skills.trend.intraday_half import attach_half_hour_evidence
 from skills.trend.hourly_watch import WATCH_VERSION
 from skills.trend.intraday_followup import apply_followup, build_followup
 from skills.trend.chart_history import stock_chart
@@ -32,7 +33,7 @@ from storage.repositories.intraday_watch import publish_report
 from tools.market.chart_image import render_pair
 from tools.kline.calendar import get_last_trading_day
 from tools.market.trend_data import intraday_report, load_dashboard, scan_inputs, scan_daily_inputs, adjust_prices
-from tools.market.trend_data import visible_close_snapshot
+from tools.market.trend_data import scan_half_inputs, visible_close_snapshot
 
 logger = get_logger(__name__)
 
@@ -65,10 +66,74 @@ def batch(members, start, cutoff, daily_cutoff, config):
     mg = dict(tuple(minute.groupby("ts_code"))) if not minute.empty else {}
     dg = dict(tuple(daily.groupby("ts_code"))) if not daily.empty else {}
     results = []
+    targets = defaultdict(list)
     for member in members:
-        result = observe(mg.get(member["ts_code"], pd.DataFrame()), dg.get(member["ts_code"], pd.DataFrame()), cutoff, daily_cutoff, config)
+        code = member["ts_code"]
+        result = observe(mg.get(code, pd.DataFrame()), dg.get(code, pd.DataFrame()), cutoff, daily_cutoff, config)
         results.append({**member, **result})
+        if config.get("selection_mode") == MODE:
+            if result["status"] == "candidate":
+                targets[code].append((result["trend60"]["origin"], results[-1]))
+            if event := result.get("base_confirmation"):
+                targets[code].append((event["confirmed_at"], event))
+            for event in result.get("hourly_watches", []):
+                targets[code].append((event["at"], event))
+    enrich_half_hour(targets, cutoff, minute, allow_missing=True)
     return results
+
+
+def report_half_targets(report):
+    targets = defaultdict(list)
+    for row in report["data"]:
+        targets[row["ts_code"]].append((row["trend60"]["origin"], row))
+    for group, field in (("base_confirmations", "confirmed_at"), ("hourly_watches", "at")):
+        for event in report.get(group, []):
+            targets[event["ts_code"]].append((event[field], event))
+    return targets
+
+
+def enrich_half_hour(targets, cutoff, hourly_frame, *, allow_missing=False):
+    """Read enough earlier pairs for the 20-observation baseline of every time slot."""
+    if not targets:
+        return
+    first = min(pd.Timestamp(at) for rows in targets.values() for at, _ in rows).normalize()
+    hours = hourly_frame.loc[hourly_frame.ts_code.isin(targets)] if not hourly_frame.empty else hourly_frame
+    start = first
+    if not hours.empty:
+        prior = hours.loc[pd.to_datetime(hours.bar_end).lt(first)]
+        if not prior.empty:
+            prior = prior.sort_values("bar_end")
+            history = prior.groupby(["ts_code", pd.to_datetime(prior.bar_end).dt.time]).tail(20)
+            start = pd.Timestamp(history.bar_end.min())
+    try:
+        half = scan_half_inputs(list(targets), str(start.date()), cutoff)
+    except Exception as error:
+        if not allow_missing:
+            raise
+        logger.warning("盘中原生30F读取失败 %s，只保留本批60F观察: %s", cutoff, type(error).__name__)
+        half = pd.DataFrame()
+    halves = dict(tuple(half.groupby("ts_code"))) if not half.empty else {}
+    groups = dict(tuple(hours.groupby("ts_code"))) if not hours.empty else {}
+    for code, rows in targets.items():
+        attach_half_hour_evidence(groups.get(code, pd.DataFrame()), halves.get(code, pd.DataFrame()), cutoff, rows)
+
+
+def annotate_half_report(report):
+    if any("confirmation_30f" not in row for targets in report_half_targets(report).values()
+           for _, row in targets):
+        raise ValueError("Incomplete half-hour evidence for a displayed signal")
+    report["half_hour_version"] = 1
+    if report.get("historical_replay"):
+        note = "本轮原生30F复核按各信号触发时点补算。"
+        if note not in report.get("note", ""):
+            report["note"] = report.get("note", "") + note
+    else:
+        report["note"] = (
+            f"60F观察与原生30F量价复核截至{report['as_of'][11:16]}，日K背景截至上一完整日。"
+            "各信号附触发时的30F结果，盘后再确认次日候选。"
+        )
+    for row in report["data"]:
+        row["reason"] = row["reason"].replace("待盘后原生30F复核", "待盘后确认次日候选")
 
 
 def confirmation_rows(results):
@@ -224,6 +289,8 @@ def run(day, clock="11:30", wait=False, render_static=False):
             config.get("release_label") in {"v1.3", "v1.4", "v1.5", "v1.6"}) if resonance else ({}, {})
         report = build_report(results, snapshot, manifest, audit, folder.name, cutoff, daily_cutoff,
                               bad, context, breadth, _previous_rounds(day, clock, config))
+        if resonance:
+            annotate_half_report(report)
         try:
             apply_followup(report, build_followup(report))
         except Exception as error:
