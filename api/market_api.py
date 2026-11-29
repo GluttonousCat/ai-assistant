@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query
 from core.logger import get_logger
 from tools.market.limit_snapshots import limit_dashboard
 from tools.market.queries import query_intraday, stock_industries
+from skills.trend.closing_review import closing_review
 from skills.trend.screen_version import is_release_config
 from skills.trend.service import dashboard, freshness
 from skills.trend.chart_history import stock_chart as stock_detail
@@ -32,6 +33,14 @@ def _validate_stock_code(code: str):
 async def market_industries():
     """Current SW level-2 display metadata; not historical signal inputs."""
     return await asyncio.to_thread(stock_industries)
+
+
+@market_router.get("/closing-review")
+async def market_closing_review(trade_date: date | None = None):
+    try:
+        return await asyncio.to_thread(closing_review, trade_date)
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from error
 
 
 @market_router.get("/limit-board")

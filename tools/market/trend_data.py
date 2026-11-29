@@ -1,6 +1,7 @@
 """Provider-free market boundary for strategy jobs and dashboard requests."""
 
 from storage.repositories import trend as repository
+from storage.repositories.market_breadth import closing_review_days, closing_review_rows
 from tools.market.queries import validate_intraday_request
 
 

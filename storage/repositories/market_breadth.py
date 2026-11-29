@@ -94,3 +94,42 @@ def market_breadth_inputs(start, end):
             """,
             {"start": start, "end": end},
         )
+
+
+def closing_review_days():
+    with PgClient(read_only=True) as pg:
+        rows = pg.fetch_all("""
+            SELECT DISTINCT s.as_of::date AS day FROM stock.trend_scan s
+            WHERE s.as_of::time >= time '15:00' AND EXISTS (
+                SELECT 1 FROM stock.listed_universe_snapshot u WHERE u.snapshot_date=s.as_of::date
+            ) ORDER BY day DESC LIMIT 20
+        """)
+    return [row["day"] for row in rows]
+
+
+def closing_review_rows(day):
+    with PgClient(read_only=True) as pg:
+        return pg.fetch_all("""
+            WITH sessions AS (
+                SELECT cal_date FROM stock.trade_calendar WHERE exchange='SSE' AND is_open=1
+                  AND cal_date < %(day)s ORDER BY cal_date DESC LIMIT 20
+            ), history AS (
+                SELECT d.ts_code, min(d.close*a.adj_factor) AS prior_low, count(*) AS bars
+                FROM sessions h JOIN stock.daily d ON d.trade_date=h.cal_date
+                JOIN stock.adj_factor a ON a.trade_date=d.trade_date AND a.ts_code=d.ts_code
+                WHERE d.vol>0 AND d.close>0 AND a.adj_factor>0 GROUP BY d.ts_code
+            )
+            SELECT u.ts_code, u.name, nullif(trim(s.industry_l2),'') AS industry,
+                   CASE WHEN d.vol>0 AND d.close>0 AND d.pre_close>0
+                        THEN d.pct_chg::float END AS move,
+                   b.circ_mv::float AS weight,
+                   CASE WHEN h.bars=20 AND a.adj_factor>0 AND d.close>0 AND d.vol>0
+                        THEN d.close*a.adj_factor < h.prior_low*(1-1e-10) END AS new_low
+            FROM stock.listed_universe_snapshot u
+            LEFT JOIN stock.stock_basic s USING(ts_code)
+            LEFT JOIN stock.daily d ON d.ts_code=u.ts_code AND d.trade_date=u.snapshot_date
+            LEFT JOIN stock.adj_factor a ON a.ts_code=d.ts_code AND a.trade_date=d.trade_date
+            LEFT JOIN stock.daily_basic b ON b.ts_code=u.ts_code AND b.trade_date=(SELECT max(cal_date) FROM sessions)
+            LEFT JOIN history h ON h.ts_code=u.ts_code
+            WHERE u.snapshot_date=%(day)s ORDER BY u.ts_code
+        """, {"day": day})
