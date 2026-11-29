@@ -317,6 +317,7 @@ BaoStock已加入`pyproject.toml`的可选依赖`market`组；AKShare沿用项�
 - 状态：`status.json` 与 30F 同一组字段（`status/stage/target/start/pending/imported/failures/last_success`），另带六个指数的逐个回执 `results`；返回值的计数键与 30F 增量一致。
 - 调度：`daily_scheduler` 在指数日K之后、30F 之前执行，失败计入共享的30分钟重试。
 - 查询：`GET /api/v1/market/bars?code=000001.SH&period=15` 与 MCP `query_intraday(stock="000001.SH", period=15)`，最多1000根。
+- Agent 侧：数据字典、主提示词、财务子Agent（`config.yaml` 与内置默认）和 MCP 工具描述都注明股票 60F/30F 与跟踪指数 15F 的覆盖范围；主循环快车道的绕行词和子Agent路由关键词识别 `15F/15f`，分钟问题不会被日线快车道截走。
 
 免费源实测（2026-11-29，上证指数，15分钟）：
 
@@ -342,4 +343,4 @@ BaoStock已加入`pyproject.toml`的可选依赖`market`组；AKShare沿用项�
 | 滚动窗口首日只有尾部几根，入库后会被每次审计记为缺根 | 入库前丢弃窗口首个不完整交易日，窗口之前不可回补 |
 | 指数不在 `stock.daily`，沿用个股审计恒为「无日线参照」 | `save_audited_result` 增加 `index` 开关，参照表切到 `stock.index_daily` |
 | 全窗口回补若按请求起点审计，窗口之前的日线日期全记为缺根 | 任一指数缺数据时先探出窗口首个完整交易日，再从该日起严格审计 |
-| 调度测试触发真实采集 | test_daily_schedule autouse fixture 补 mock `_run_intraday_index` 与 `needs_sync`（后者启动即读库） |
+| 调度测试触发真实采集 | test_daily_schedule autouse fixture 补 mock `_run_intraday_15f_index` 与 `needs_sync`（后者启动即读库） |

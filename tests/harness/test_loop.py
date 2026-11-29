@@ -276,6 +276,13 @@ def test_fast_path_intent_hit_and_miss():
     assert _fast_path_intent("") is None
 
 
+def test_every_stored_minute_period_bypasses_the_fast_lane():
+    from harness.loop import _DEEP_WORDS
+
+    # Daily tables cannot stand in for a minute question, whatever period the user names.
+    assert {"60F", "60f", "30F", "30f", "15F", "15f", "分钟"} <= set(_DEEP_WORDS)
+
+
 # ---------- Parallel execution ----------
 
 

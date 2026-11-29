@@ -126,7 +126,7 @@ NL2SQL_TIMEOUT = 30           # fast-lane LLM SQL generation timeout (seconds); 
 # Deep-water words: any occurrence abandons the fast lane — these words imply compound intents /
 # extended domains / analysis needs, where the fast lane would answer only half
 # (e.g. "最新市盈率和估值分位一起看看" once returned only the wide quotes table)
-_DEEP_WORDS = ("分钟", "60F", "60f", "30F", "30f", "小时线", "分析", "怎么看", "怎么样", "为什么", "一起", "同时", "还有", "再看看",
+_DEEP_WORDS = ("分钟", "60F", "60f", "30F", "30f", "15F", "15f", "小时线", "分析", "怎么看", "怎么样", "为什么", "一起", "同时", "还有", "再看看",
                "对比分析", "分位", "水位", "预期差", "分歧", "研报", "风险", "排雷",
                "产业链", "环节", "受益", "形态", "扫描", "预测", "兑现", "财报体检")
 
