@@ -92,7 +92,7 @@ export default function IntradayWatch({ industries, query, onQueryChange }) {
     {error && <div className="trend-notice error" role="alert">{error}</div>}
     {busy && !report ? <div className="trend-placeholder">正在读取已发布盘中观察…</div> : !report?.as_of ? <div className="trend-placeholder">{report?.note || '等待离线采集与扫描完成。'}</div> : <>
       <div className="intraday-scope"><b>观察截止 {String(report.as_of).replace('T', ' ').slice(0, 16)}</b><span>今日已收盘{slots.length}根 60F · 日K背景截至 {String(report.daily_as_of).slice(0, 10)}</span><p>{report.score_scope}。{report.half_hour_version ? '30F 复核对应各自的信号时刻。' : '本轮未记录盘中 30F 复核。'}盘后核定次日候选与仓位。</p></div>
-      {report.historical_replay && <p className="trend-notice" role="status">历史重算 · {report.config?.release_label}。本轮按当时已收盘的行情重新评分。{report.half_hour_version ? '30F 量价按各信号发生时刻回溯。' : ''}当时尚未发布本版盘后名单，历史跟踪缺少来源。</p>}
+      {report.historical_replay && <p className="trend-notice" role="status">历史重算 <ScreenVersionBadge version={report.strategy_version || report.config?.release_label} />　本轮按当时已收盘的行情重新评分。{report.half_hour_version ? '30F 量价按各信号发生时刻回溯。' : ''}当时尚未发布本版盘后名单，历史跟踪缺少来源。</p>}
       <MarketBreadth value={report.market_breadth} />
       <div className="intraday-filters intraday-search">
         <label htmlFor="intraday-stock-search">查找标的</label>

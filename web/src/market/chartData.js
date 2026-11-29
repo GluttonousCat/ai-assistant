@@ -1,4 +1,5 @@
 import { opportunityFor } from './opportunities.js'
+import { isVisibleVersion, visibleVersion } from './screenVersion.js'
 
 // Only choose incremental updates when historical prices are unchanged.
 // A corrected/adjusted historical candle must replace the full series.
@@ -39,23 +40,22 @@ export function chartMarkers(rows, mode, timeframe, freshReversal, referenceLabe
     case 'v4':
     case 'resonance':
     case 'dual_volume': {
-      const version = mode === 'resonance' ? (releaseLabel || 'v1.1') : 'v1.0'
       if (timeframe !== '60F') return []
-      const pinned = signalMarkers(rows).map((marker) => ({ ...marker, text: `${version} · ${marker.text}` }))
-      const replay = rows.filter((row) => row.replay_watch).map(replayMarker)
-      const marked = new Set()
-      const formal = rows.flatMap((row) => (row.screen_marks || []).map(({ stage, family, version: source = version, replay: historical }) => {
-        marked.add(row.time)
+      const current = mode === 'resonance' && isVisibleVersion(releaseLabel)
+      const pinned = current ? signalMarkers(rows.filter(row => !row.screen_marks?.length))
+        .map((marker) => ({ ...marker, text: `${visibleVersion} · ${marker.text}` })) : []
+      const replay = current ? rows.filter((row) => row.replay_watch).map(replayMarker) : []
+      const formal = rows.flatMap((row) => (row.screen_marks || []).filter(mark => isVisibleVersion(mark.version)).map(({ stage, family, replay: historical }) => {
         const buy = stage === '回测买入', sell = stage === '回测卖出', entry = stage === '入场候选'
         return { time: row.time, position: buy || entry ? 'belowBar' : 'aboveBar',
           shape: sell ? 'arrowDown' : buy ? 'arrowUp' : entry ? 'square' : 'circle',
           color: sell ? '#ed9d88' : buy || entry ? '#68bea2' : opportunityFor(family).color,
-          text: `${historical ? source + "复盘" : buy || sell ? source + "全池" : source + "已发布"} · ${opportunityFor(family).label} · ${stage}` }
+          text: `${visibleVersion}${historical ? '复盘' : buy || sell ? '全池' : '已发布'} · ${opportunityFor(family).label} · ${stage}` }
       }))
       const tracked = rows.filter((r) => r.tracking_signal).map((r) => ({
         time: r.time, position: 'aboveBar', shape: 'circle', color: '#dfb671', text: referenceLabel,
       }))
-      return [...pinned.filter((m) => !marked.has(m.time)), ...formal, ...replay, ...tracked].sort((a, b) => a.time - b.time)
+      return [...pinned, ...formal, ...replay, ...tracked].sort((a, b) => a.time - b.time)
     }
     case 'mtf':
       return timeframe === '1D' || freshReversal ? signalMarkers(rows, { dailyEntry: true }) : []

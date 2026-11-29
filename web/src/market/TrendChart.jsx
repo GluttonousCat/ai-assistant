@@ -39,7 +39,16 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
   const frames = useRef(null)
   const [hover, setHover] = useState(null)
   const rows = useMemo(() => chartRows(data), [data])
-  const watches = useMemo(() => rows.filter((row) => row.replay_watch || row.screen_marks?.length || row.reversal_ignition), [rows])
+  const markers = useMemo(() => chartMarkers(rows, config?.selection_mode, timeframe, config?.fresh_reversal, referenceLabel, config?.release_label, config?.show_replay_watches),
+    [rows, config?.selection_mode, timeframe, config?.fresh_reversal, referenceLabel, config?.release_label, config?.show_replay_watches])
+  const watches = useMemo(() => {
+    const byTime = new Map()
+    for (const { time, text } of markers) {
+      if (!byTime.has(time)) byTime.set(time, [])
+      byTime.get(time).push(text)
+    }
+    return [...byTime.entries()].reverse()
+  }, [markers])
 
   // The canvas and series live for this component's lifetime, not per response.
   useEffect(() => {
@@ -132,8 +141,8 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
   }, [timeframe])
 
   useEffect(() => {
-    api.current.markers.setMarkers(chartMarkers(rows, config?.selection_mode, timeframe, config?.fresh_reversal, referenceLabel, config?.release_label, config?.show_replay_watches))
-  }, [rows, config?.selection_mode, config?.fresh_reversal, config?.release_label, config?.show_replay_watches, timeframe, referenceLabel])
+    api.current.markers.setMarkers(markers)
+  }, [markers])
 
   useEffect(() => {
     const state = api.current
@@ -176,8 +185,8 @@ const TrendChart = memo(function TrendChart({ data, instrumentKey, stop, stopLab
         if (state && index >= 0) applyRange(state, { from: Math.max(0, index - 40), to: index + 12 }, () => api.current === state)
       }}>
         <option value="">选择信号时间</option>
-        {watches.slice().reverse().map((row) => <option key={row.time} value={row.time}>
-          {timeLabel(row.time, timeframe)} · {[...(row.screen_marks || []).map((m) => `${m.replay ? '复盘' : m.stage.startsWith('回测') ? '' : '已发布'}${m.stage}`), row.replay_watch ? `复盘${row.replay_watch}` : ''].filter(Boolean).join(' / ') || '形态观察'}
+        {watches.map(([time, labels]) => <option key={time} value={time}>
+          {timeLabel(time, timeframe)} · {labels.join(' / ')}
         </option>)}
       </select></label>}
     {timeframe === '1D' && <div className="trend-history-range" role="group" aria-label="日K历史范围"><span>日K · 近5年可用历史</span><button onClick={() => showDays(63)}>近3月</button><button onClick={() => showDays(252)}>近1年</button><button onClick={() => showDays(rows.length)}>近5年</button></div>}

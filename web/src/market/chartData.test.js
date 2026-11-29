@@ -8,7 +8,7 @@ const bar = (time, close = 10) => ({ time, open: 10, high: 12, low: 9, close, vo
 test('replayed observations remain distinct from published hourly origins', () => {
   const rows = [{ ...bar(1), replay_watch: '放量突破' },
     { ...bar(2), reversal_ignition: true, pattern: 'base_rebound', replay_watch: '低位反转' }]
-  assert.deepEqual(chartMarkers(rows, 'v4', '60F').map((m) => m.text), ['复盘 · 放量突破', 'v1.0 · 底部反转 · 观察', '复盘 · 低位反转'])
+  assert.deepEqual(chartMarkers(rows, 'resonance', '60F', false, null, 'v1.6').map((m) => m.text), ['复盘 · 放量突破', 'v1.6 · 底部反转 · 观察', '复盘 · 低位反转'])
   assert.deepEqual(chartMarkers(rows, 'v4', '1D'), [])
 })
 
@@ -22,13 +22,11 @@ test('a selected hourly event marks its own candle and labels other reconstructe
   assert.deepEqual(chartMarkers(rows, 'tracking', '1D', false, selected, undefined, true).map((m) => m.text), [selected])
 })
 
-test('v1.0 draws frozen hourly origins with their family and version only on the hourly screen', () => {
+test('legacy releases do not draw their hourly origins', () => {
   const rows = [bar(1), { ...bar(2), pattern: 'trend_pullback', reversal_ignition: true },
     { ...bar(3), pattern: 'base_rebound', reversal_ignition: true }]
   const markers = chartMarkers(rows, 'v4', '60F')
-  assert.deepEqual(markers.map((m) => [m.time, m.text, m.shape]), [
-    [2, 'v1.0 · 趋势回调 · 观察', 'circle'], [3, 'v1.0 · 底部反转 · 观察', 'circle'],
-  ])
+  assert.deepEqual(markers, [])
   assert.deepEqual(chartMarkers(rows, 'v4', '1D'), [])
   assert.deepEqual(chartMarkers(rows, 'mtf', '60F', false), [])
   assert.equal(chartMarkers(rows, 'mtf', '60F', true)[0].text, '趋势回调 · 观察')
@@ -149,20 +147,22 @@ test('a local reversal inside a daily advance is annotated as a pullback, preser
 
 test('official watch, entry and fills coexist on one hourly candle', () => {
   const family = 'trend_pullback'
-  const row = { time: 1, screen_marks: ['形态观察', '入场候选', '回测买入', '回测卖出'].map(stage => ({ family, stage })), replay_watch: '首次缩量回踩' }
-  assert.deepEqual(chartMarkers([row], 'dual_volume', '60F').map(m => m.shape),
+  const row = { time: 1, screen_marks: ['形态观察', '入场候选', '回测买入', '回测卖出'].map(stage => ({ family, stage, version: 'v1.6' })), replay_watch: '首次缩量回踩' }
+  assert.deepEqual(chartMarkers([row], 'resonance', '60F', false, null, 'v1.6').map(m => m.shape),
     ['circle', 'square', 'arrowUp', 'arrowDown', 'circle'])
   assert.deepEqual(chartMarkers([row], 'dual_volume', '1D'), [])
 })
 
 
-test('resonance charts preserve the source of earlier observations and simulated fills', () => {
+test('mixed history exposes only verified v1.6 marks, without relabeling older origins', () => {
   const rows = [{ time: 1, screen_marks: [
     { stage: '形态观察', family: 'base_rebound', version: 'v1.0', replay: true },
     { stage: '回测买入', family: 'base_rebound', version: 'v1.0' },
     { stage: '入场候选', family: 'trend_pullback', version: 'v1.1' },
-  ] }]
-  assert.deepEqual(chartMarkers(rows, 'resonance', '60F').map(m => m.text), [
-    'v1.0复盘 · 底部反转 · 形态观察', 'v1.0全池 · 底部反转 · 回测买入', 'v1.1已发布 · 趋势回调 · 入场候选',
+    { stage: '入场候选', family: 'trend_pullback', version: '60f-resonance-v1.6' },
+    { stage: '回测买入', family: 'trend_pullback' },
+  ] }, { time: 2, reversal_ignition: true, screen_marks: [{ version: 'v1.5', stage: '形态观察' }] }]
+  assert.deepEqual(chartMarkers(rows, 'resonance', '60F', false, null, 'v1.6').map(m => m.text), [
+    'v1.6已发布 · 趋势回调 · 入场候选',
   ])
 })
