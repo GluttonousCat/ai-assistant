@@ -1,6 +1,7 @@
 """Evaluate completed half-hour probes against the preceding hourly trend."""
 import numpy as np
 import pandas as pd
+from skills.trend.probe_sentiment import probe_policy
 
 HALF_SLOTS = ("10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00")
 
@@ -18,7 +19,7 @@ def _bars(raw):
     return frame
 
 
-def half_hour_probes(hour, half, day, cutoff, previous_day, policy):
+def half_hour_probes(hour, half, day, cutoff, previous_day, policy, market_tape=None):
     if hour.empty or half.empty:
         return []
     end = pd.Timestamp(f"{day} {cutoff}")
@@ -80,16 +81,22 @@ def half_hour_probes(hour, half, day, cutoff, previous_day, policy):
                 continue
             stop = bar.low - .35 * nxt.atr
             risk = 100 * (1 - stop / nxt.close)
-            limit = min(5 if family == "trend_pullback" else 8, policy.get("max_entry_risk_pct", 8))
+            terms = policy
+            if market_tape is not None:
+                state = market_tape.get(str(confirmation), {}).get("state", "insufficient")
+                terms = probe_policy(policy, state)
+                event.update(market_state=state, market_as_of=str(confirmation))
+            limit = min(5 if family == "trend_pullback" else 8, terms.get("max_entry_risk_pct", 8))
             event.update(stop=round(stop / scale, 3), price=round(nxt.close / scale, 3),
                          risk_pct=round(risk, 2), risk_limit_pct=limit, confirmation_ratio=round(nxt.effort, 2))
             if not 0 < risk <= limit:
                 event["state"] = "risk"
-            elif not policy or not policy.get("risk_multiplier"):
+            elif not terms.get("risk_multiplier") or not terms.get("exposure_cap"):
                 event["state"] = "policy"
             else:
                 event.update(state="trial", position_pct=round(min(4., 100*.35/risk,
-                    100*policy["exposure_cap"]) * min(1.,policy["risk_multiplier"]), 2))
+                    100*terms["exposure_cap"]) * min(1.,terms["risk_multiplier"]), 2))
+                event["trial_at_confirmation_pct"] = event["position_pct"]
             later = indexed.loc[indexed.index > confirmation]
             if event["state"] == "trial" and not later.empty:
                 event.update(state="tracking", initial_position_pct=event["position_pct"], position_pct=0.)

@@ -22,6 +22,8 @@ const states = {
   policy: '突破确认 · 市况未放行', tracking: '跟踪此前试仓信号', broken: '支撑失守', expired: '未获确认', missing: '缺少确认线',
 }
 
+const marketLabels = { improving: '上攻待确认', recovery: '回暖已确认', stress: '转弱暂停', neutral: '常态', insufficient: '覆盖不足' }
+
 export default function HalfProbeList({ report, query, industries }) {
   const [filter, setFilter] = useState('signals')
   const [count, setCount] = useState(12)
@@ -33,16 +35,18 @@ export default function HalfProbeList({ report, query, industries }) {
       .sort((a, b) => b.at.localeCompare(a.at) || b.volume_ratio - a.volume_ratio)
   }, [report, query, filter, industries])
   const selected = rows.slice(0, count).find(r => r.ts_code + r.at === selection)
+  const reading = report.market_tape?.[report.as_of]
   return <section className="half-probes"><header><h3>30F 提前观察</h3>
     <small>{report.historical_replay && '历史回放 · '}{report.as_of.slice(0, 16)} · 覆盖 {report.covered}/{report.universe} 只</small>
     <select aria-label="30F观察状态" value={filter} onChange={e => { setFilter(e.target.value); setCount(12) }}>
       <option value="signals">观察及突破记录</option><option value="active">当前观察与试仓</option>{Object.entries(states).map(([key, label]) =>
         <option key={key} value={key}>{label}</option>)}<option value="all">全部记录</option></select></header>
-    <p>每半小时更新。突破后守住上试低点，按前一交易日市况与局部防守距离估算首笔仓位上限。</p>
+    <p>{reading ? <>盘中情绪 · {marketLabels[reading.state]}{reading.advance_pct != null && ` · 较前收上涨 ${reading.advance_pct}% · 本半小时收阳 ${reading.positive_bar_pct}%`}。上攻后守住涨幅或继续走强，可重启小额试仓。</> : '本轮沿用前一交易日市况。'}</p>
     <div className="half-probe-grid">{rows.slice(0, count).map(r =>
       <article key={r.ts_code + r.at}><b>{r.name} <small>{r.ts_code}</small></b><strong>{states[r.state]}</strong>
         <span>{r.at.slice(11, 16)} 上试 · 量比 {r.volume_ratio.toFixed(2)}× · 阻力 {r.resistance}</span>
         {r.price != null && <span>{r.confirmed_at.slice(11, 16)} 确认 {r.price} · 防守 {r.stop} · 风险 {r.risk_pct}% / 上限 {r.risk_limit_pct}%</span>}
+        {r.market_state && <span>确认时市况 · {marketLabels[r.market_state]}{r.state !== 'trial' && r.trial_at_confirmation_pct > 0 && ` · 当时首笔上限 ${r.trial_at_confirmation_pct}%`}</span>}
         {r.state === 'trial' && <b>首笔上限 {r.position_pct}% 净值</b>}
         {r.invalidated_at && <span>{r.invalidated_at.slice(11, 16)} 跌破防守</span>}
         <button aria-expanded={selection === r.ts_code + r.at} onClick={() => setSelection(selection === r.ts_code + r.at ? '' : r.ts_code + r.at)}>查看 30F 走势</button>

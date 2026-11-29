@@ -11,6 +11,7 @@ from core.local_state import file_lock, read_json, write_json
 from core.logger import get_logger
 from core.observability import observed
 from skills.trend.half_probe import HALF_SLOTS, half_hour_probes
+from skills.trend.probe_sentiment import probe_market_tape
 from storage.repositories.intraday_watch import root
 from storage.repositories.trend import save_adjustments
 from tools.kline.calendar import get_last_trading_day, is_trading_day
@@ -75,6 +76,8 @@ def publish(day, slot, *, replay=False):
         start = str((pd.Timestamp(day) - pd.Timedelta(days=55)).date())
         names = {m["ts_code"]: m["name"] for m in members}
         codes = list(names)
+        tape = probe_market_tape(scan_half_inputs(codes, previous, stamp), members, previous,
+                                 [f"{day} {s}" for s in HALF_SLOTS if s <= slot])
         events, covered = [], 0
         anchor = f"{previous} 15:00" if slot == "10:00" else f"{day} {max(s for s in SLOTS if s <= slot)}"
         for i in range(0, len(codes), 200):
@@ -87,13 +90,13 @@ def publish(day, slot, *, replay=False):
                 hour.loc[hour.bar_end.eq(pd.Timestamp(anchor)), "ts_code"])
             covered += len(valid)
             events.extend(half_hour_probes(hour[hour.ts_code.isin(valid)], half[half.ts_code.isin(valid)],
-                                           day, slot, previous, policy))
+                                           day, slot, previous, policy, tape))
         if not members or covered < .90 * len(members):
             raise ValueError(f"30F行情覆盖不足 {covered}/{len(members)}")
         for event in events:
             event["name"] = names[event["ts_code"]]
         report = dict(as_of=stamp, daily_as_of=f"{previous} 15:00", run_id=path.stem, start=start,
-                      historical_replay=replay, policy_source=source,
+                      historical_replay=replay, policy_source=source, market_tape=tape,
                       covered=covered, universe=len(members), data=events)
         write_json(path, report)
         if stamp >= latest.get("as_of", ""):
