@@ -48,7 +48,9 @@ export default function QuantDashboard() {
     Promise.all([platformApi.quantStrategies({ signal }), platformApi.quantBacktests({ signal })]).then(([catalog, results]) => {
       if (signal.aborted) return
       setStrategies(catalog.data); setRuns(results.data)
-      setRunId((current) => current.startsWith('workspace:') || results.data.some((r) => r.run_id === current && !r.diagnostics?.superseded) ? current : (results.data.find((r) => r.universe_mode === 'combined') || results.data.find((r) => r.universe_mode === 'all') || preferredRun(results.data))?.run_id || '')
+      const activeVersion = catalog.data.find((s) => s.id === 'dual_volume_release')?.version
+      const activeRun = results.data.find((r) => r.strategy_version === activeVersion && r.universe_mode === 'combined' && !r.diagnostics?.superseded)
+      setRunId((current) => current.startsWith('workspace:') || results.data.some((r) => r.run_id === current && !r.diagnostics?.superseded) ? current : (activeRun || results.data.find((r) => r.universe_mode === 'combined') || results.data.find((r) => r.universe_mode === 'all') || preferredRun(results.data))?.run_id || '')
     }).catch((e) => { if (!signal.aborted) setError(e.message) }).finally(() => { if (!signal.aborted) setBusy(false) })
     return () => controller.abort()
   }, [revision, tab, workspaceSelected])
@@ -97,11 +99,13 @@ export default function QuantDashboard() {
         <section className="quant-cards"><div><span>组合总收益</span><strong className={metrics.total_return_pct >= 0 ? 'quant-gain' : 'quant-loss'}>{percent(metrics.total_return_pct)}</strong><small>包含未平仓估值</small></div><div><span>最大回撤</span><strong>{percent(metrics.max_drawdown_pct)}</strong><small>每日收盘净值口径</small></div><div><span>盈利因子 / 胜率</span><strong>{number(metrics.profit_factor)} <small>/ {percent(metrics.win_rate_pct)}</small></strong><small>仅统计完整已平仓周期{metrics.worst_trade_return_pct != null && <> · 最差 {percent(metrics.worst_trade_return_pct)}</>}</small></div><div><span>平均仓位 / 费用</span><strong>{percent(metrics.average_exposure_pct)}</strong><small>累计费用 {amount(metrics.total_fees)} 元</small></div></section>
         <section className="quant-panel"><div className="quant-section-title"><h2>资金净值</h2><span>起点归一为1 · 价格指数基准不含分红</span></div><EquityChart data={detail.equity} initialCash={config.initial_cash} /><div className="quant-chart-legend"><span>● 策略</span><span>● 中证1000{!hasBenchmark('000852.SH') && '（未提供）'}</span><span>● 沪深300{!hasBenchmark('000300.SH') && '（未提供）'}</span></div></section>
         {detail.strategy_id === 'dual_volume_release' ? <section className="quant-panel"><h2>{detail.strategy_version} 执行口径</h2><div className="quant-method">
-          {detail.strategy_version === 'v1.4' && <p><strong>阶段版</strong>　强势股分两档卖出首次锁定仓位的 20%、30%，余下 50% 由移动防守管理。次日买入预算不足时，合格加仓和新仓按计划金额同比例缩小。本期 60F 收盘最大回撤 {percent(detail.diagnostics.hourly_drawdown_pct)}，风险目标上限 3.5%。</p>}
-          {['v1.3', 'v1.4'].includes(detail.strategy_version) && <>
+          {detail.strategy_version === 'v1.6' && <p>同日多个候选竞争资金时，先给收盘距支撑 4% 以内的标的预留仓位。两组内均沿用行业领先和缺口守稳的排序。单票计划仓位上限 20%，实际仓位随支撑距离和市场状态缩减。</p>}
+          {detail.diagnostics.double_slippage_net_pct != null && <p>滑点加倍后的扣费收益为 {percent(detail.diagnostics.double_slippage_net_pct)}。7 月 1 日用空仓账户重新起跑，区间收益为 {percent(detail.diagnostics.fresh_july_net_pct)}。</p>}
+          {['v1.4', 'v1.5', 'v1.6'].includes(detail.strategy_version) && <p>强势股分两档卖出首次锁定仓位的 20%、30%，余下 50% 由移动防守管理。次日买入预算不足时，合格加仓和新仓按计划金额同比例缩小。本期 60F 收盘最大回撤 {percent(detail.diagnostics.hourly_drawdown_pct)}，风险目标上限 3.5%。</p>}
+          {['v1.3', 'v1.4', 'v1.5', 'v1.6'].includes(detail.strategy_version) && <>
             <p><strong>候选到开仓</strong>　{number(detail.diagnostics.proposals, 0)} 个盘后候选 → {number(detail.diagnostics.reservations, 0)} 次首仓预留 → {metrics.closed_trades + detail.open_positions.length} 笔实际建仓。</p>
             <p>同行当日上涨未过半时，可由最近一根完整 60F 的同行上涨过半确认，同时要求对应市场小时上涨过半、中位数为正。两地指数同时跌破下行的 MA21，且最近十天至少六天个股上涨不足一半时，暂停新仓与加仓。</p>
-            <p>行业领先按前收与支撑距离设次日竞价上限，深跌缺口守稳单独排序。开盘仍须位于支撑之上，至支撑距离满足当前风险档位且最多 4%。单股计划风险最高占净值 0.35%，随风险档位缩减。</p>
+            <p>行业领先按前收与支撑距离设次日竞价上限，深跌缺口守稳单独排序。开盘须高于支撑位，{['v1.5', 'v1.6'].includes(detail.strategy_version) ? '趋势回调的结构风险距离最多 5%，底部反转最多 8%' : '结构风险距离最多 4%'}，各市场档位可进一步收紧。单股计划风险最高占净值 0.35%，随风险档位缩减。</p>
           </>}
           <p>60F 识别底部反转和趋势回调，原生 30F 核验量价。{detail.diagnostics.allocation_revision ? '量价评分严格超过 77.5 分进入观察。盘后从行业领先和深跌缺口守稳两类信号中预留仓位，次日开盘核价。' : detail.strategy_version === 'v1.2' ? '按个股量价、同行、市场广度和对应指数共振评分，严格超过 77.5 分后，次日开盘核价。' : '盘后按行业、同行、缺口和阶梯回调四条路径排序，次日开盘核价。'}</p>
           <p>沪深300趋势与情绪决定总仓上限。积极档按 50/30/20 建仓，均衡档按 40/40/20 建仓，防守档仅开首笔。分批止盈后由移动防守管理余仓。</p>

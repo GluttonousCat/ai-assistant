@@ -14,6 +14,7 @@ from core.logger import get_logger
 from skills.quant.prepare import MarketSeries, _normalized, prepare_swing
 from skills.quant.tranche_engine import simulate
 from skills.quant.tranche_prepare import attach_confirmations
+from skills.trend.volume_trend import setup_risk_caps
 from tools.market.backtest_data import benchmarks, input_dates, quotes
 from tools.market.trend_data import scan_universe
 from workflows.quant.backtests.mtf import window_series
@@ -78,7 +79,7 @@ def snapshot(folder, end, size):
     return payload
 
 
-def daily_orders(frame, stock):
+def daily_orders(frame, stock, *, max_entry_risk_pct=PLAN.base.max_entry_risk_pct):
     evidence = frame.set_index("bar_end").copy()
     day = evidence.index.normalize()
     valid_slots = set(pd.to_timedelta(["10:30:00", "11:30:00", "14:00:00", "15:00:00"]))
@@ -92,6 +93,7 @@ def daily_orders(frame, stock):
     intraday_min = evidence.low.iloc[::-1].groupby(day[::-1]).cummin().iloc[::-1]
     future_low = intraday_min.groupby(day).shift(-1)
     closing_risk = 100 * (1 - evidence.support / evidence.eod_close)
+    caps = setup_risk_caps(evidence.setup, max_entry_risk_pct)
     amount = (
         pd.Series(stock.data["amount"], index=stock.times.normalize())
         .rolling(20)
@@ -100,14 +102,14 @@ def daily_orders(frame, stock):
     profile = ENTRY_PROFILES["balanced"]
     possible = (
         evidence.setup.isin(["reversal", "pullback"])
-        & evidence.risk_ok
+        & evidence.support.gt(0) & evidence.risk_pct.gt(0) & evidence.risk_pct.le(caps)
         & day.map(complete)
         & (day.map(amount) >= profile.min_daily_amount)
         & (future_low.isna() | future_low.gt(evidence.support))
         & evidence.eod_close.ge(groups.ma8.transform("last"))
         & evidence.eod_close.ge(evidence.close - 0.5 * evidence.atr)
         & closing_risk.gt(0)
-        & closing_risk.le(PLAN.base.max_entry_risk_pct)
+        & closing_risk.le(caps)
     )
     market_ok = evidence.market_state.isin(["strong", "neutral"])
     masks = dict(

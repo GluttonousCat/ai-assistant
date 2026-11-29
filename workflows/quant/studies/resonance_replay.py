@@ -59,7 +59,8 @@ def dated(frame, first, last, day):
 
 
 def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocation=None, hourly_rotation=False,
-           flat_probe=False, entry_min_score=RESONANCE_MIN_SCORE, inspect_screen=None, weak_index_probe=False):
+           flat_probe=False, entry_min_score=RESONANCE_MIN_SCORE, inspect_screen=None, weak_index_probe=False,
+           max_entry_risk_pct=4.0, inspect_portfolio=None):
     dates = ctx.clock.normalize()
     market_returns = returns_panel(panel, spec, dates, leadership=leadership)
     names = pd.read_csv(ref / "names.csv.gz", dtype=str)
@@ -105,7 +106,8 @@ def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocatio
         setups = defaultdict(list)
         stats = None
         for code, sig in events[stamp]:
-            rated = rated_signal(sig, sector.get(code), minimum=entry_min_score)
+            rated = rated_signal(sig, sector.get(code), minimum=entry_min_score,
+                                 maximum_risk_pct=max_entry_risk_pct)
             if leadership and rated:
                 setups[code].append(rated)
             if rated and (code not in best or (rated["score"], rated["leg"]) > (best[code]["score"], best[code]["leg"])):
@@ -121,6 +123,12 @@ def select(panel, ref, stocks, ctx, spec, *, leadership=False, compare_allocatio
         if inspect_screen is not None:
             inspect_screen(day, events[stamp], eligible, moves, industries, sector, audit,
                            setups, stats, day in ctx.prior_entries, best)
+        if inspect_portfolio is not None:
+            snapshot_breadth = dict(audit, index_returns=index_moves.loc[day].to_dict(), cutoff=str(stamp),
+                                    prior_session=str(dates[dates.get_loc(day) - 1].date()))
+            names_as_of = dict(zip(active.ts_code, active.name))
+            inspect_portfolio(stamp, stock_index, eligible, industries, snapshot_breadth, setups, best,
+                              policies[day], dict(spec, names_as_of=names_as_of))
         for code, signal in best.items():
             selected[code].append(signal)
         counts.append(dict(date=str(day.date()), universe=len(eligible), measured=audit["observed_returns"],

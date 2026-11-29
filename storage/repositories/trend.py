@@ -163,16 +163,45 @@ def save_adjustments(frame):
 
 def publish(run_id: str, as_of: str, version: str, metadata: dict, rows: list[dict]):
     with PgClient() as pg:
-        pg.execute(
-            "INSERT INTO stock.trend_scan(run_id,as_of,version,metadata) VALUES (%s,%s,%s,%s)",
-            (run_id, as_of, version, Json(metadata)),
-        )
-        execute_values(
-            pg.cur,
-            "INSERT INTO stock.trend_signal(run_id,ts_code,payload) VALUES %s",
-            [(run_id, r["ts_code"], Json(r)) for r in rows],
-            page_size=500,
-        )
+        _insert_snapshot(pg, run_id, as_of, version, metadata, rows)
+
+
+def _insert_snapshot(pg, run_id, as_of, version, metadata, rows):
+    pg.execute("INSERT INTO stock.trend_scan(run_id,as_of,version,metadata) VALUES (%s,%s,%s,%s)",
+               (run_id, as_of, version, Json(metadata)))
+    execute_values(pg.cur, "INSERT INTO stock.trend_signal(run_id,ts_code,payload) VALUES %s",
+                   [(run_id, r["ts_code"], Json(r)) for r in rows], page_size=500)
+
+
+def replace_official_history(snapshots, *, version, release, execution, old_screens, old_releases):
+    """Switch validated history and expire its superseded official accounts in one transaction."""
+    with PgClient() as pg:
+        pg.execute("SELECT pg_advisory_xact_lock(hashtext('official_trend_history'))")
+        if not pg.fetch_one("""SELECT 1 FROM stock.backtest_run WHERE strategy_id='dual_volume_release'
+                AND universe_mode='combined' AND payload->>'strategy_version'=%s
+                AND payload->>'execution_version'=%s LIMIT 1""", (release, execution)):
+            raise ValueError("The audited replacement account has not been published")
+        old = pg.fetch_all("SELECT run_id::text,as_of::date AS day FROM stock.trend_scan WHERE version=ANY(%s)",
+                           (old_screens,))
+        days = set()
+        for run_id, as_of, metadata, rows in snapshots:
+            day = as_of[:10]
+            if day in days or metadata.get("strategy_version") != version or not metadata.get("reconstructed"):
+                raise ValueError("Invalid staged screen")
+            days.add(day)
+            # Preserve an actual publication if a live scan already exists for the cutoff.
+            if pg.fetch_one("""SELECT 1 FROM stock.trend_scan WHERE version=%s AND as_of=%s
+                      AND metadata->'reconstructed' IS DISTINCT FROM 'true'::jsonb""", (version, as_of)):
+                continue
+            pg.execute("""DELETE FROM stock.trend_scan WHERE run_id=%s AND version=%s
+                          AND metadata->'reconstructed'='true'::jsonb""", (run_id, version))
+            _insert_snapshot(pg, run_id, as_of, version, metadata, rows)
+        if not days or any(str(row["day"]) not in days for row in old):
+            raise ValueError("Missing a replacement for an existing official snapshot")
+        pg.execute("DELETE FROM stock.trend_scan WHERE version=ANY(%s)", (old_screens,))
+        pg.execute("""DELETE FROM stock.backtest_run WHERE strategy_id='dual_volume_release'
+                   AND payload->>'strategy_version'=ANY(%s)""", (old_releases,))
+        return {"days": len(days), "removed_runs": [r["run_id"] for r in old], "removed_backtests": pg.cur.rowcount}
 
 
 def latest_snapshot(run_id: str | None = None, include_rows: bool = True, *,
@@ -183,7 +212,8 @@ def latest_snapshot(run_id: str | None = None, include_rows: bool = True, *,
             return None
         run = pg.fetch_one(
             """SELECT run_id::text,created_at,as_of,version,metadata FROM stock.trend_scan
-            WHERE (%s::uuid IS NULL OR run_id=%s::uuid) ORDER BY created_at DESC LIMIT 1""",
+            WHERE (%s::uuid IS NULL OR run_id=%s::uuid)
+            ORDER BY as_of DESC,created_at DESC,run_id DESC LIMIT 1""",
             (run_id, run_id),
         )
         if run is None:
@@ -207,32 +237,38 @@ def latest_snapshot(run_id: str | None = None, include_rows: bool = True, *,
 def published_chart_events(run_id, code):
     with PgClient(read_only=True) as pg:
         return pg.fetch_all("""
-            WITH anchor AS (
+            WITH versions(version, release_order) AS (VALUES
+                ('60f-dual-volume-v1.0', 0), ('60f-v4-dual-volume-regime-1', 0),
+                ('60f-resonance-v1.1', 1), ('60f-resonance-v1.2', 2), ('60f-resonance-v1.3', 3),
+                ('60f-resonance-v1.4', 4), ('60f-resonance-v1.5', 5), ('60f-resonance-v1.6', 6)
+            ), anchor AS (
                 SELECT as_of,created_at,version FROM stock.trend_scan WHERE run_id=%s
             ), runs AS (
-                SELECT DISTINCT ON (scan.as_of,scan.version) scan.run_id,scan.version,scan.as_of,scan.created_at
-                FROM anchor JOIN stock.trend_scan scan ON scan.as_of <= anchor.as_of
-                    AND scan.created_at <= anchor.created_at
-                    AND (scan.version=anchor.version OR (anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3','60f-resonance-v1.4')
-                         AND scan.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1','60f-resonance-v1.1'))
-                         OR (anchor.version IN ('60f-resonance-v1.3','60f-resonance-v1.4') AND scan.version='60f-resonance-v1.2')
-                         OR (anchor.version='60f-resonance-v1.4' AND scan.version='60f-resonance-v1.3'))
+                SELECT DISTINCT ON (scan.as_of,scan.version) scan.run_id,scan.version,scan.as_of,scan.created_at,
+                       coalesce(scan.metadata->'reconstructed'='true'::jsonb,false) AS reconstructed
+                FROM anchor LEFT JOIN versions a ON a.version=anchor.version
+                JOIN stock.trend_scan scan ON scan.as_of <= anchor.as_of
+                    AND (scan.created_at <= anchor.created_at OR
+                         (scan.version=anchor.version AND scan.metadata->'reconstructed'='true'::jsonb))
+                    AND (scan.version=anchor.version OR scan.version IN
+                        (SELECT version FROM versions WHERE release_order < a.release_order))
                 ORDER BY scan.as_of,scan.version,scan.created_at DESC,scan.run_id DESC
             ), snapshots AS (
                 SELECT runs.*,signal.payload FROM runs
                 JOIN stock.trend_signal signal ON signal.run_id=runs.run_id AND signal.ts_code=%s
             ), baseline AS (
                 SELECT s.* FROM snapshots s, anchor
-                WHERE anchor.version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3','60f-resonance-v1.4') AND s.version IN ('60f-dual-volume-v1.0','60f-v4-dual-volume-regime-1')
+                WHERE anchor.version IN (SELECT version FROM versions WHERE release_order > 0)
+                    AND s.version IN (SELECT version FROM versions WHERE release_order = 0)
                 ORDER BY as_of DESC,created_at DESC,run_id DESC LIMIT 1
             ), events AS (
                 SELECT version,payload#>>'{trend60,origin}' AS origin,payload->>'bar_end' AS at,
-                       payload->>'pattern' AS family,payload->'eligible'='true'::jsonb AS entry,false AS replay
+                       payload->>'pattern' AS family,payload->'eligible'='true'::jsonb AS entry,reconstructed AS replay
                 FROM snapshots WHERE payload->'setup_watch'='true'::jsonb
                 UNION ALL
-                SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,false
+                SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,reconstructed
                 FROM snapshots CROSS JOIN LATERAL jsonb_array_elements(payload->'screen_events') e
-                WHERE version IN ('60f-resonance-v1.1','60f-resonance-v1.2','60f-resonance-v1.3','60f-resonance-v1.4')
+                WHERE version IN (SELECT version FROM versions WHERE release_order > 0)
                 UNION ALL
                 SELECT version,e->>'origin',e->>'at',e->>'family',(e->>'entry')::boolean,true
                 FROM baseline CROSS JOIN LATERAL jsonb_array_elements(payload->'screen_events') e
@@ -251,14 +287,14 @@ def visible_close_snapshot(session_day, published_by):
     with PgClient(read_only=True) as pg:
         row = pg.fetch_one(
             """SELECT run_id::text,as_of,created_at,version,metadata FROM stock.trend_scan
-            WHERE as_of < %s::date AND created_at <= %s
+            WHERE as_of < %s::date AND created_at <= %s AND metadata->'reconstructed' IS DISTINCT FROM 'true'::jsonb
             ORDER BY as_of DESC,created_at DESC,run_id DESC LIMIT 1""",
             (session_day, published_by),
         )
     return _public_run(row) if row else None
 
 
-def history_days(end: str, limit: int = 120):
+def history_days(end: str, limit: int = 260):
     """One published snapshot per signal date, retaining its original version."""
     with PgClient(read_only=True) as pg:
         if not pg.fetch_one("SELECT to_regclass('stock.trend_scan') AS name")["name"]:
@@ -281,7 +317,7 @@ def trading_days(start: str, end: str):
         )]
 
 
-def tracking_history(end: str, limit=120):
+def tracking_history(end: str, limit=120, *, published_only=False):
     """Bounded historical candidates in two reads, including empty scan days."""
     with PgClient(read_only=True) as pg:
         if not pg.fetch_one("SELECT to_regclass('stock.trend_scan') AS name")["name"]:
@@ -289,11 +325,12 @@ def tracking_history(end: str, limit=120):
         runs = pg.fetch_all(
             """SELECT DISTINCT ON (as_of::date) run_id::text,as_of,created_at,version,metadata
             FROM stock.trend_scan WHERE as_of<=%s::timestamp
-            ORDER BY as_of::date DESC,as_of DESC,created_at DESC,run_id DESC LIMIT %s""", (end, limit))
+              AND (NOT %s OR metadata->'reconstructed' IS DISTINCT FROM 'true'::jsonb)
+            ORDER BY as_of::date DESC,as_of DESC,created_at DESC,run_id DESC LIMIT %s""", (end, published_only, limit))
         if not runs:
             return []
         rows = pg.fetch_all(
-            f"""SELECT run_id::text,payload FROM stock.trend_signal
+            f"""SELECT run_id::text,payload - ARRAY['evidence','checks','screen_events']::text[] AS payload FROM stock.trend_signal
             WHERE run_id=ANY(%s::uuid[]) AND {TRACKING_SCORE_PREDICATE}
             ORDER BY run_id,ts_code""", ([r["run_id"] for r in runs],))
     grouped = {r["run_id"]: [] for r in runs}

@@ -2,7 +2,8 @@
 from skills.trend.episode_support import bars_by_close, market_timestamp, positive as _positive, support_exit
 from skills.trend.episodes import ARCHIVE_SESSIONS, group_episodes, signal_origin
 from tools.market.trend_data import (
-    intraday_report, load_dashboard, scan_daily_inputs, scan_inputs, tracking_calendar, tracking_history,
+    intraday_report, load_dashboard, scan_daily_inputs, scan_inputs, tracking_calendar,
+    published_tracking_history as tracking_history,
 )
 
 
@@ -65,16 +66,20 @@ def _price_context(code, last_date, reference, daily, minute, daily_cutoff, cuto
 
 
 def build_followup(report):
+    if report.get("historical_replay") and not report.get("source_snapshot_run_id"):
+        return []
     cutoff = _stamp(report["as_of"])
     daily_cutoff = _stamp(report["daily_as_of"])
     if daily_cutoff[:10] >= cutoff[:10]:
         raise ValueError("盘中跟踪需要此前完整日K")
     snapshots = [s for s in tracking_history(daily_cutoff)
-                 if (market_timestamp(s.get("created_at")) or str(s["as_of"])) <= cutoff]
+                 if not (s.get("metadata") or {}).get("reconstructed") and
+                 (market_timestamp(s.get("created_at")) or str(s["as_of"])) <= cutoff]
     source_id = report.get("source_snapshot_run_id")
     if source_id and not any(snapshot["run_id"] == source_id for snapshot in snapshots):
         pinned = load_dashboard(source_id)
-        if not pinned or _stamp(pinned["as_of"])[:10] != daily_cutoff[:10]:
+        if (not pinned or (pinned.get("metadata") or {}).get("reconstructed")
+                or _stamp(pinned["as_of"])[:10] != daily_cutoff[:10]):
             raise ValueError("盘中跟踪历史快照与日K日期不一致")
         if (market_timestamp(pinned.get("created_at")) or str(pinned["as_of"])) > cutoff:
             raise ValueError("盘中跟踪引用的快照在截止时尚未发布")
@@ -100,7 +105,8 @@ def build_followup(report):
     previous_day = max((day for day in calendar if day < cutoff[:10]), default=None)
     compare_at = prior_cutoff or (f"{previous_day} 15:00:00" if previous_day else None)
     prior = intraday_report(compare_at[:10] + "_" + compare_at[11:16].replace(":", "")) if compare_at else None
-    if prior and (_stamp(prior["as_of"]) != compare_at or prior_cutoff and not same_intraday_source(prior, report)
+    if prior and (bool(prior.get("historical_replay")) != bool(report.get("historical_replay"))
+                  or _stamp(prior["as_of"]) != compare_at or prior_cutoff and not same_intraday_source(prior, report)
                   or prior.get("config") != report.get("config")
                   or prior.get("strategy_version") != report.get("strategy_version")):
         prior = None

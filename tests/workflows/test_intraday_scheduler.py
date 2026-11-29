@@ -184,7 +184,8 @@ def test_after_eod_start_selects_prior_daily_snapshot(tmp_path, monkeypatch):
     from unittest.mock import Mock
     monkeypatch.setattr(collector, "datetime", Mock(now=lambda tz: at(9, day=18)))
     seen = []
-    monkeypatch.setattr(collector, "tracking_days", lambda end: seen.append(end) or [{"run_id": "prior"}])
+    monkeypatch.setattr(collector, "visible_close_snapshot",
+                        lambda day, cutoff: seen.append((day, cutoff.isoformat())) or {"run_id": "prior"})
     monkeypatch.setattr(collector, "load_dashboard", lambda *args: {"as_of": "2026-11-16 15:00:00", "metadata": {}})
     def archived(day, *, listed, exact_listed):
         assert listed and exact_listed and day == "2026-11-17"
@@ -193,7 +194,7 @@ def test_after_eod_start_selects_prior_daily_snapshot(tmp_path, monkeypatch):
     monkeypatch.setattr(collector, "fetch_listed_universe", lambda: pytest.fail("historical scans require dated names"))
     manifest = session_manifest(tmp_path, "2026-11-17")
     assert manifest["snapshot_run_id"] == "prior" and len(manifest["universe"]) == 1
-    assert seen == ["2026-11-16 23:59:59"]
+    assert seen == [("2026-11-17", "2026-11-17T10:30:00+08:00")]
 
 
 def test_scan_requires_full_universe_and_successful_followup_before_publish(tmp_path, monkeypatch):

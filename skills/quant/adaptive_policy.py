@@ -28,7 +28,7 @@ class SessionPolicy:
     def __post_init__(self):
         if not (0 <= self.exposure_cap <= 1 and 0 <= self.risk_multiplier <= 1):
             raise ValueError("Exposure and risk multipliers must be fractions")
-        if type(self.allow_add) is not bool or not 0 < self.max_entry_risk_pct <= 4:
+        if type(self.allow_add) is not bool or not 0 < self.max_entry_risk_pct <= 10:
             raise ValueError("Invalid add permission or entry risk ceiling")
         for weights in (self.entry_weights, self.exit_weights):
             if (

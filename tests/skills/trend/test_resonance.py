@@ -80,6 +80,18 @@ def test_coverage_and_boundary_fail_closed():
     assert score_setup({**evidence, "close_location": .501}, context) == 77.51
     assert score_setup({**evidence, "effort_60f": float("nan")}, context) is None
 
+def test_wider_entry_distance_preserves_existing_scores_and_strict_score_floor():
+    context = dict(breadth=.8, board_advance=1., index_change_pct=.5)
+    evidence = dict(closing_risk_pct=4, close_location=.9, effort_60f=1.5)
+    original = score_setup(evidence, context)
+    assert original == score_setup(evidence, context, maximum_risk_pct=8)
+    wide = {**evidence, "closing_risk_pct": 8}
+    assert score_setup(wide, context) is None
+    assert score_setup(wide, context, maximum_risk_pct=8) == original
+    assert score_setup({**wide, "closing_risk_pct": 8.001}, context, maximum_risk_pct=8) is None
+    assert score_setup({**wide, "close_location": 0, "effort_60f": .5}, context, maximum_risk_pct=8) is None
+
+
 def test_universe_excludes_risk_names_and_non_mainland_a_shares():
     from tools.market.universe import strategy_member
 

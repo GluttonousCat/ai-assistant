@@ -17,7 +17,7 @@ from storage.repositories.market import save_closed_prefix
 from storage.repositories.trend import save_adjustments
 from tools.market.adjustments import fetch_adjustments
 from tools.market.sina_transport import fetch_sina_history
-from tools.market.trend_data import scan_universe, load_dashboard, tracking_days
+from tools.market.trend_data import scan_universe, load_dashboard, visible_close_snapshot
 from tools.market.universe import fetch_listed_universe, strategy_member
 
 logger = get_logger(__name__)
@@ -40,10 +40,10 @@ def session_manifest(root, day):
                 manifest = {k: existing[k] for k in ("day", "snapshot_run_id", "universe")}
                 break
         if not manifest:
-            prior_end = str(pd.Timestamp(day) - pd.Timedelta(seconds=1))
-            history = tracking_days(prior_end)
-            if not history:
-                raise ValueError("没有此前完整交易日的策略快照")
+            first_close = pd.Timestamp(f"{day} {SLOTS[0]}", tz="Asia/Shanghai")
+            previous = visible_close_snapshot(day, first_close.to_pydatetime())
+            if not previous:
+                raise ValueError("首轮截止前没有已发布的盘后策略快照")
             if day == datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat():
                 listed = fetch_listed_universe().set_index("ts_code").name.to_dict()
                 members = [{**m, "name": listed[m["ts_code"]]} for m in scan_universe(day, listed=True)
@@ -53,8 +53,10 @@ def session_manifest(root, day):
             universe = [m for m in members if strategy_member(m)]
             if not universe:
                 raise ValueError("沪深非ST名单与盘后行情池无交集")
-            manifest = {"day": day, "snapshot_run_id": history[0]["run_id"], "universe": universe}
+            manifest = {"day": day, "snapshot_run_id": previous["run_id"], "universe": universe}
         snapshot = load_dashboard(manifest["snapshot_run_id"], False)
+        if not snapshot or snapshot["metadata"].get("reconstructed"):
+            raise ValueError("盘中采集需要可核验的实盘来源快照")
         daily_end = snapshot["metadata"].get("timeframes", {}).get("1D", {}).get("as_of", snapshot["as_of"])
         if pd.Timestamp(daily_end) >= pd.Timestamp(day):
             raise ValueError("盘中源快照必须早于当天日K")

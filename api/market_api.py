@@ -65,8 +65,9 @@ async def signal_tracking(signal_date: date | None = None):
 
 
 @market_router.get("/tracking/episodes")
-async def signal_episodes(view: Literal["active", "archive"] = "active"):
-    return await asyncio.to_thread(episode_tracking, view)
+async def signal_episodes(view: Literal["active", "archive"] = "active",
+                          cohort: str | None = Query(default=None, pattern=r"^(latest|\d{4}-\d{2}-\d{2})$")):
+    return await asyncio.to_thread(episode_tracking, view, cohort=cohort)
 
 
 @market_router.get("/tracking/{code}")

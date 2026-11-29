@@ -33,6 +33,7 @@ def group_episodes(snapshots):
         day = str(snapshot["as_of"])[:10]
         source = json.dumps([snapshot.get("version"), snapshot["metadata"]["config"]], sort_keys=True, default=str)
         current = {}
+        previous_by_code = {key[0]: key for key in previous}
         for row in select_stocks(snapshot):
             code = row["ts_code"]
             origin = (signal_origin(row) or (row.get("trend60") or {}).get("origin")
@@ -40,7 +41,7 @@ def group_episodes(snapshots):
             key = (code, source, origin)
             episode = previous.get(key)
             if episode is None:
-                prior_key = next((k for k in previous if k[0] == code), None)
+                prior_key = previous_by_code.get(code)
                 reason = ("策略版本/参数变化" if prior_key and prior_key[1] != source else
                           "新的60F起点" if prior_key else "间隔后重新入选" if code in seen_codes else
                           "窗口内首次记录" if index == 0 else "首次记录")
@@ -48,6 +49,7 @@ def group_episodes(snapshots):
                 episode = {**row, "episode_id": identity, "first_seen": day,
                            "first_run_id": snapshot["run_id"], "source_version": snapshot.get("version"),
                            "first_published_at": snapshot.get("created_at"),
+                           "reconstructed": bool(snapshot["metadata"].get("reconstructed")),
                            "round_reason": reason,
                            "window_first": index == 0, "observations": [], "confirmed_at": None}
                 episodes.append(episode)
@@ -83,14 +85,20 @@ def _exit_times(episodes, calendar, end):
         last = calendar[min(last_index + ARCHIVE_SESSIONS, len(calendar) - 1)]
         cutoff = min(end, last + " 15:00:00")
         codes = sorted({r["ts_code"] for r in cohort})
-        daily = bars_by_close(scan_daily_inputs(codes, start, cutoff))
-        minute = bars_by_close(scan_inputs(codes, start, cutoff))
+        by_code = {}
         for row in cohort:
-            index = sessions[row["first_seen"]]
-            days = calendar[index:index + ARCHIVE_SESSIONS + 1]
-            retired_at = support_exit(row, days, cutoff, daily, minute)
-            if retired_at:
-                exits[row["episode_id"]] = retired_at
+            by_code.setdefault(row["ts_code"], []).append(row)
+        for offset in range(0, len(codes), 200):
+            batch = codes[offset:offset + 200]
+            daily = bars_by_close(scan_daily_inputs(batch, start, cutoff))
+            minute = bars_by_close(scan_inputs(batch, start, cutoff))
+            for code in batch:
+                for row in by_code[code]:
+                    index = sessions[row["first_seen"]]
+                    days = calendar[index:index + ARCHIVE_SESSIONS + 1]
+                    retired_at = support_exit(row, days, cutoff, daily, minute)
+                    if retired_at:
+                        exits[row["episode_id"]] = retired_at
     return exits
 
 
@@ -102,7 +110,8 @@ def retired_signals(rows, as_of, *, version, config):
     end = str(as_of).replace("T", " ")[:19]
     prior = datetime.fromisoformat(end).date() - timedelta(days=1)
     history = [s for s in tracking_history(f"{prior} 15:00:00")
-               if (market_timestamp(s.get("created_at")) or str(s["as_of"])) <= end]
+               if not s["metadata"].get("reconstructed") and
+               (market_timestamp(s.get("created_at")) or str(s["as_of"])) <= end]
     sources = {s["run_id"] for s in history if s.get("version") == version and s["metadata"]["config"] == config}
     matches = [r for r in group_episodes(history) if r["last_run_id"] in sources and r["ts_code"] in origins
                and signal_origin(r) == origins[r["ts_code"]]]
@@ -113,7 +122,7 @@ def retired_signals(rows, as_of, *, version, config):
     return {r["ts_code"] for r in matches if r["episode_id"] in exits}
 
 
-def episode_tracking(view="active", now=None):
+def episode_tracking(view="active", now=None, *, cohort=None):
     end = completed_end(now)
     snapshots = tracking_history(end)
     episodes = group_episodes(snapshots)
@@ -123,20 +132,28 @@ def episode_tracking(view="active", now=None):
         age = sum(day > episode["first_seen"] for day in calendar)
         episode["age_sessions"] = age
         episode["archived"] = age >= ARCHIVE_SESSIONS
-    inspect = episodes if view == "archive" else [r for r in episodes if not r["archived"]]
+    inspect = episodes if view == "archive" and not cohort else [r for r in episodes if not r["archived"]]
     exits = _exit_times(inspect, calendar, end)
     for episode in inspect:
         if episode["episode_id"] in exits:
             episode["retired_at"] = exits[episode["episode_id"]]
             episode["archived"] = True
     selected = [r for r in episodes if r["archived"] == (view == "archive")]
+    cohorts = sorted({r["first_seen"] for r in selected}, reverse=True)
+    if cohort and view == "archive" and cohorts:
+        cohort = cohorts[0] if cohort == "latest" else cohort
+        selected = [r for r in selected if r["first_seen"] == cohort]
+        older = [r for r in selected if r["age_sessions"] >= ARCHIVE_SESSIONS]
+        retired = _exit_times(older, calendar, end)
+        for row in older:
+            row["retired_at"] = retired.get(row["episode_id"])
     codes = sorted({r["ts_code"] for r in selected})
     frame = scan_daily_inputs(codes, min(r["first_seen"] for r in selected), end) if selected else None
     groups = {code: part.to_dict(orient="records") for code, part in frame.groupby("ts_code")} if frame is not None and not frame.empty else {}
     rows = [{**r, "follow_up": performance(groups.get(r["ts_code"], []), r["first_seen"], calendar)} for r in selected]
     values = [r["follow_up"]["latest_return_pct"] for r in rows if r["follow_up"]["latest_return_pct"] is not None]
     occurrences = sum(len(select_stocks(snapshot)) for snapshot in snapshots)
-    return {"view": view, "dates": [], "data": rows, "as_of": end,
+    return {"view": view, "dates": [], "data": rows, "as_of": end, "cohorts": cohorts, "cohort": cohort,
             "latest_scan_date": max((str(s["as_of"])[:10] for s in snapshots), default=None),
             "scan_days": len(snapshots), "merged_occurrences": occurrences - len(episodes),
             "archive_sessions": ARCHIVE_SESSIONS,

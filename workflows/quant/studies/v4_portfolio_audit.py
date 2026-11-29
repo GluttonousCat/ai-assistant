@@ -12,6 +12,7 @@ import pandas as pd
 from core.local_state import write_json
 from skills.quant.models import BacktestConfig
 from skills.quant.swing_exit import BAR_END_MINUTES
+from skills.trend import family_risk_limit
 from workflows.quant.inputs.v4_limits import load_limits
 from workflows.quant.studies.provenance import digest
 
@@ -22,6 +23,7 @@ def audit_ledger(report, prices, boards, resting_bars=None):
     policies = {r["date"]: r.get("decision_policy", {}) for r in report["equity"]}
     priced_bids = 0
     attribution = defaultdict(lambda: dict(campaigns=0, pnl=0.0))
+    entry_risk = defaultdict(lambda: dict(buy_fills=0, above_four_pct=0, max_distance_pct=0.0))
     for trade in report["trades"] + report["open_positions"]:
         code = trade["ts_code"]
         group = attribution[boards[code]]
@@ -101,7 +103,7 @@ def audit_ledger(report, prices, boards, resting_bars=None):
                 )
             ):
                 raise ValueError(f"Invalid decision or execution time: {code} {time}")
-            by_date[time.normalize()].append((code, fill))
+            by_date[time.normalize()].append((code, fill, trade["family"]))
     cash = cfg.initial_cash
     units, marks = {}, {}
     max_error = 0.0
@@ -110,7 +112,7 @@ def audit_ledger(report, prices, boards, resting_bars=None):
     for row in report["equity"]:
         day = pd.Timestamp(row["date"]).normalize()
         overnight = units.copy()
-        for code, fill in sorted(
+        for code, fill, family in sorted(
             by_date.pop(day, []), key=lambda event: (event[1]["time"], event[1]["side"] != "sell")
         ):
             price = prices[code].loc[day]
@@ -164,12 +166,20 @@ def audit_ledger(report, prices, boards, resting_bars=None):
                 planned_distance = 100 * (
                     1 - fill["stop_adjusted"] / (expected * price.scale)
                 )
+                decision_policy = policies[fill["decision_time"][:10]]
+                ceiling = min(cfg.max_entry_risk_pct, decision_policy.get("max_entry_risk_pct", 4))
+                if ceiling > 4:
+                    ceiling = min(ceiling, family_risk_limit(cfg.max_entry_risk_pct, family))
                 if (
                     fill["side"] != "buy"
-                    or not 0 < planned_distance <= min(4, cfg.max_entry_risk_pct) + 1e-8
+                    or not 0 < planned_distance <= ceiling + 1e-8
                     or fill["inventory_risk"] > fill["risk_limit"] + 1e-6
                 ):
                     raise ValueError(f"Invalid acquisition or risk budget: {code}")
+                family_stats = entry_risk[family]
+                family_stats["buy_fills"] += 1
+                family_stats["above_four_pct"] += int(planned_distance > 4 + 1e-8)
+                family_stats["max_distance_pct"] = max(family_stats["max_distance_pct"], planned_distance)
                 units[code] = units.get(code, 0) + leg
                 cash -= gross + fee
             minimum = (
@@ -202,6 +212,7 @@ def audit_ledger(report, prices, boards, resting_bars=None):
         max_cash_or_nav_error=max_error,
         ending_nav=nav,
         verified_net_pct=100 * (nav / cfg.initial_cash - 1),
+        entry_risk_by_family=dict(entry_risk),
         boards=dict(attribution),
     )
 

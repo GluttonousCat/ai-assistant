@@ -22,6 +22,7 @@ from skills.quant.v4_signal_features import (
     alternative_setups,
     rank_features,
 )
+from skills.trend import family_risk_limit
 from skills.trend.mtf import features as mtf_features
 from skills.trend.volume_trend import hourly_trend_signals
 from workflows.quant.studies.provenance import digest, freeze, source_hashes
@@ -32,6 +33,7 @@ SOURCES = (
     "skills/quant/v4_signal_features.py",
     "skills/quant/prepare.py",
     "skills/quant/tranche_prepare.py",
+    "skills/trend/__init__.py",
     "skills/trend/swing.py",
     "skills/trend/mtf.py",
     "skills/trend/wyckoff.py",
@@ -43,7 +45,7 @@ SOURCES = (
 )
 
 
-def prepare_stock(member, raw, market, calendar):
+def prepare_stock(member, raw, market, calendar, *, max_entry_risk_pct=4.0):
     daily, data, issue = _normalized(raw["1D"])
     if issue:
         return None, issue
@@ -61,7 +63,7 @@ def prepare_stock(member, raw, market, calendar):
     half, issue = swing_frame(raw["30F"], stock)
     if issue:
         return None, issue.replace("60F", "30F")
-    evidence = hourly_trend_signals(hour, half, market)
+    evidence = hourly_trend_signals(hour, half, market, max_entry_risk_pct=max_entry_risk_pct)
     # The old V8 setup detector only supplied its trailing MA and ATR to V4.
     indicators = mtf_features(hour)
     closing = indicators[indicators.bar_end.dt.time == pd.Timestamp("15:00").time()]
@@ -70,10 +72,10 @@ def prepare_stock(member, raw, market, calendar):
     stock.data["trail_b"] = stock.data["trail_a"].copy()
     stock.data["atr"] = aligned.atr.to_numpy(dtype=float, copy=True)
     stock = attach_confirmations(raw["60F"], stock)
-    original = daily_orders(evidence, stock)
+    original = daily_orders(evidence, stock, max_entry_risk_pct=max_entry_risk_pct)
     ranking = rank_features(evidence, stock, market, calendar)
     alternate = evidence.assign(setup=alternative_setups(ranking))
-    extensions = daily_orders(alternate, stock)["hourly"].signals
+    extensions = daily_orders(alternate, stock, max_entry_risk_pct=max_entry_risk_pct)["hourly"].signals
     selected = {}
     for flag, signals in (
         ("native_30f", original["hourly_30f"].signals),
@@ -112,12 +114,17 @@ def _json(path):
     return json.loads(path.read_text(encoding="utf8"))
 
 
-def _version(folder):
+def _version(folder, max_entry_risk_pct=4.0):
+    if not 0 < max_entry_risk_pct <= 10:
+        raise ValueError("Expected an entry risk cap in (0, 10]")
     hashes = source_hashes(project_root(), SOURCES)
     decl = dict(
         code_sha256=hashes,
         manifest=digest(folder / "manifest.json"),
         context=digest(folder / "context.pkl"),
+        max_entry_risk_pct=float(max_entry_risk_pct),
+        entry_risk_by_family={family: family_risk_limit(max_entry_risk_pct, family)
+                              for family in ("trend_pullback", "base_rebound")},
     )
     version = sha256(json.dumps(decl, sort_keys=True).encode()).hexdigest()[:12]
     path = folder / "features" / version
@@ -138,7 +145,7 @@ def _cache_valid(target, source_hash, codes):
 
 
 def _build(task):
-    folder, destination, chunk = task
+    folder, destination, chunk, max_entry_risk_pct = task
     source = folder / chunk["file"]
     source_hash = _json(source.with_suffix(".json"))["sha256"]
     target = destination / (chunk["id"] + ".pkl")
@@ -163,7 +170,8 @@ def _build(task):
             continue
         raw = {p: by_code[code] for p, by_code in groups.items()}
         try:
-            stock, issue = prepare_stock(member, raw, ctx["market"], ctx["calendar"])
+            stock, issue = prepare_stock(member, raw, ctx["market"], ctx["calendar"],
+                                         max_entry_risk_pct=max_entry_risk_pct)
         except ValueError as error:
             # Malformed bars remain visible in coverage and never enter matching.
             stock, issue = None, str(error)
@@ -191,9 +199,9 @@ def _build(task):
     return chunk["id"]
 
 
-def prepare(folder, workers=2, follow=False):
+def prepare(folder, workers=2, follow=False, *, max_entry_risk_pct=4.0):
     folder = Path(folder)
-    destination = _version(folder)
+    destination = _version(folder, max_entry_risk_pct)
     chunks = _json(folder / "manifest.json")["chunks"]
     if not 1 <= workers <= 8:
         raise ValueError("Use one to eight shard workers")
@@ -219,7 +227,7 @@ def prepare(folder, workers=2, follow=False):
                         break
                     c = pending[key]
                     if (folder / c["file"]).with_suffix(".json").is_file():
-                        active[pool.submit(_build, (folder, destination, c))] = key
+                        active[pool.submit(_build, (folder, destination, c, max_entry_risk_pct))] = key
                         del pending[key]
                 if pending and not active and not follow:
                     raise FileNotFoundError(
@@ -232,9 +240,9 @@ def prepare(folder, workers=2, follow=False):
     return destination
 
 
-def load_features(root, *, require_complete=True):
+def load_features(root, *, require_complete=True, max_entry_risk_pct=4.0):
     folder = Path(root)
-    destination = _version(folder)
+    destination = _version(folder, max_entry_risk_pct)
     chunks = _json(folder / "manifest.json")["chunks"]
     complete = destination / "complete.json"
     if require_complete and not complete.is_file():
@@ -270,5 +278,6 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--follow", action="store_true")
+    parser.add_argument("--max-entry-risk-pct", type=float, default=4.0)
     args = parser.parse_args()
-    print(prepare(args.folder.resolve(), args.workers, args.follow))
+    print(prepare(args.folder.resolve(), args.workers, args.follow, max_entry_risk_pct=args.max_entry_risk_pct))

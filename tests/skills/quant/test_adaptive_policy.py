@@ -131,7 +131,7 @@ def test_missing_or_misaligned_sources_and_known_shock():
     [
         {"risk_multiplier": np.nan},
         {"exposure_cap": 1.1},
-        {"max_entry_risk_pct": 5.0},
+        {"max_entry_risk_pct": 10.01},
         {"exit_weights": (0.4, 0.4, 0.3)},
         {"take_profit_pct": (7.0, 5.0)},
     ],

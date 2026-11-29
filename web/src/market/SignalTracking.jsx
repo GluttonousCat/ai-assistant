@@ -45,7 +45,8 @@ function TrackingRow({ row, selected, onSelect, daily, signalDate, version, indu
       {!daily && <small>{row.retired_at ? `${row.retired_at.slice(0, 16)} 连续两根60F收破参考位` : row.in_latest_scan ? '最新扫描仍入选' : '已离开候选 · 继续复盘'}</small>}
     </td>
     <td><b>{row.first_seen || signalDate}</b>
-      {daily ? <small>单日原始快照</small> : <><small>最近 {row.last_seen} · {row.age_sessions}个交易日</small><small>{row.round_reason}</small><details className="tracking-history" onClick={(e) => e.stopPropagation()}>
+      {row.reconstructed && <small>按当日收盘重筛</small>}
+      {daily ? !row.reconstructed && <small>当日发布快照</small> : <><small>最近 {row.last_seen} · {row.age_sessions}个交易日</small><small>{row.round_reason}</small><details className="tracking-history" onClick={(e) => e.stopPropagation()}>
         <summary>出现 {row.seen_count} 次 · 每日记录</summary>
         <ul>{row.observations.map((item) => <li key={item.date} title={item.reason}><b>{item.date}</b>　{Number(item.score).toFixed(1)}分<br />{item.eligible ? '入场候选' : '观察候选'} · {item.state}</li>)}</ul>
       </details>{row.confirmed_at && <small>确认 {row.confirmed_at}</small>}</>}
@@ -62,6 +63,8 @@ function TrackingRow({ row, selected, onSelect, daily, signalDate, version, indu
 export default function SignalTracking({ revision, industries }) {
   const [view, setView] = useState('active')
   const [requestedDate, setRequestedDate] = useState('')
+  const [archiveDate, setArchiveDate] = useState('latest')
+  const [visibleRows, setVisibleRows] = useState(100)
   const [report, setReport] = useState(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
@@ -84,12 +87,13 @@ export default function SignalTracking({ revision, industries }) {
   useEffect(() => {
     const controller = new AbortController()
     setBusy(true); setError('')
-    const request = daily ? platformApi.marketTracking(requestedDate, { signal: controller.signal }) : platformApi.marketTrackingEpisodes(view, { signal: controller.signal })
+    const request = daily ? platformApi.marketTracking(requestedDate, { signal: controller.signal }) : platformApi.marketTrackingEpisodes(view, { signal: controller.signal }, view === 'archive' ? archiveDate : undefined)
     request.then((r) => { if (!controller.signal.aborted) setReport({ ...r, view }) }).catch((e) => {
       if (!controller.signal.aborted) setError(e.message)
     }).finally(() => { if (!controller.signal.aborted) setBusy(false) })
     return () => controller.abort()
-  }, [requestedDate, view, daily, revision, retry])
+  }, [requestedDate, archiveDate, view, daily, revision, retry])
+  useEffect(() => { setVisibleRows(100) }, [view, requestedDate, archiveDate, query, board, pattern, group, sort])
 
   const rows = useMemo(() => (report?.data || []).filter((r) =>
     (!query || stockSearchText(r, industries).includes(query.trim().toUpperCase()))
@@ -120,6 +124,9 @@ export default function SignalTracking({ revision, industries }) {
       {daily && <label>入选日期 <select aria-label="入选日期" disabled={loading} value={requestedDate || report?.signal_date || ''} onChange={(e) => setRequestedDate(e.target.value)}>
         {!report?.dates?.length && <option value="">暂无历史快照</option>}{report?.dates?.map((d) => <option key={d.run_id} value={d.date}>{d.date}</option>)}
       </select></label>}
+      {view === 'archive' && report?.cohorts?.length > 0 && <label>首次入选日期 <select aria-label="首次入选日期" value={report.cohort || ''} disabled={loading} onChange={(e) => setArchiveDate(e.target.value)}>
+        {report.cohorts.map((day) => <option key={day}>{day}</option>)}
+      </select></label>}
     </div>
     <div className="tracking-view-tabs" role="group" aria-label="信号跟踪视图">
       {[['active', '跟踪中'], ['archive', '已归档'], ['daily', '按日复盘']].map(([key, label]) => <button key={key} className={view === key ? 'active' : ''} aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}
@@ -144,7 +151,8 @@ export default function SignalTracking({ revision, industries }) {
       <div className="tracking-table-wrap"><table className="tracking-table"><thead><tr>
         <th>股票 / 本轮状态</th><th>{daily ? '入选日期' : '首见 / 最近入选'}</th><th>机会 / 首见评分</th><th>后续走势</th>
         {HORIZONS.map((h) => <th key={h}>T+{h}<small>交易日收盘</small></th>)}<th>最新变化<small>实际行情日期</small></th><th>期间最高<small>相对首见日收盘</small></th><th>期间最低<small>相对首见日收盘</small></th>
-      </tr></thead><tbody>{rows.map((r) => <TrackingRow key={rowKey(r)} row={r} selected={selection === rowKey(r)} onSelect={() => setSelection(rowKey(r))} daily={daily} signalDate={report.signal_date} version={daily ? report.version : r.source_version} industries={industries} />)}</tbody></table>
+      </tr></thead><tbody>{rows.slice(0, visibleRows).map((r) => <TrackingRow key={rowKey(r)} row={r} selected={selection === rowKey(r)} onSelect={() => setSelection(rowKey(r))} daily={daily} signalDate={report.signal_date} version={daily ? report.version : r.source_version} industries={industries} />)}</tbody></table>
+        {visibleRows < rows.length && <button className="btn ghost" onClick={() => setVisibleRows(n => n + 100)}>显示更多（{visibleRows} / {rows.length}）</button>}
         {!rows.length && <div className="trend-placeholder">{view === 'archive' ? '暂无符合条件的归档机会。' : '没有匹配记录，可切换视图或调整筛选条件。'}</div>}
       </div>
       {selected && <section className="tracking-chart-panel">
@@ -162,7 +170,7 @@ export default function SignalTracking({ revision, industries }) {
         <p>同一股票、策略版本/参数、60F起点在连续已有扫描日入选，合为一轮。观察升级为入场保留在本轮，不重置基准；起点或策略改变、已有扫描日中断后重新入选，会新建一轮。缺失整个扫描日不会臆造退出。</p>
         <p>跟踪最长20个交易日。首次入选后，连续两根已完成60F收盘跌破当时的参考位，本轮提前归档。价格按真实复权因子换算，缺失的K线会打断计数。归档后仍可复盘后续走势。</p>
         <p>价格从本轮首见日收盘起，以交易所日历及真实复权因子计算T+1/3/5/10；停牌不顺延、不填零。期间最高/最低为后续有效日K高低价相对首见日收盘的变化，不是可成交收益或峰值回撤。各轮起点和实际报价截止可能不同，平均值不代表组合收益。</p>
-        <p>只读取历史保存的名单；历史行情修订时复盘价格可以更新。日K展示近5年实际可用历史，上市不足5年不补造旧K线；显示区间扩展不重算旧信号。当前所选版本：{selected?.source_version || report.version || '—'}，实际首次发布：{String(selected?.first_published_at || report.published_at || '未知').replace('T', ' ').slice(0, 19)}。回填快照不代表当时已可取得信号。</p>
+        <p>日K展示近5年可用行情。当前所选版本为 {selected?.source_version || report.version || '—'}。{selected?.reconstructed ? '此名单按历史收盘重筛，实际重算入库时间' : '首次发布于'} {String(selected?.first_published_at || report.published_at || '未知').replace('T', ' ').slice(0, 19)}。</p>
       </details>
     </> : !error && <div className="trend-placeholder">暂无已发布快照，扫描完成后会自动出现跟踪记录。</div>}
   </section>

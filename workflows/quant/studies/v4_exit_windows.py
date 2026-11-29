@@ -38,7 +38,17 @@ WINDOWS = {
 }
 
 
-def exit_terms(ctx, name, plan):
+def exit_terms(ctx, name, plan, *, max_entry_risk_pct=None):
+    if max_entry_risk_pct is not None:
+        if not 0 < max_entry_risk_pct <= 10:
+            raise ValueError("Invalid entry-distance ceiling")
+        policies = {
+            day: replace(policy, max_entry_risk_pct=max_entry_risk_pct)
+            if policy.state == "full" and policy.max_entry_risk_pct == 4.0 else policy
+            for day, policy in ctx.policies.items()
+        }
+        ctx = replace(ctx, policies=policies)
+        plan = replace(plan, base=replace(plan.base, max_entry_risk_pct=max_entry_risk_pct))
     if name == "original":
         return ctx, plan
     trend, sideways, minimum = WINDOWS[name]

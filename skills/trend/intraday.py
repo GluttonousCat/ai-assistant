@@ -8,7 +8,8 @@ import pandas as pd
 
 from core.logger import get_logger
 from skills.trend.screen_version import is_release_config
-from skills.trend import RESONANCE_MIN_SCORE
+from skills.trend.resonance import entry_risk_limit
+from skills.trend import RESONANCE_MIN_SCORE, family_risk_limit
 from skills.trend.base_confirmation import confirmation_today
 from skills.trend.intraday_followup import build_followup, visible_followup
 from skills.trend.mtf import MtfConfig, minute_context
@@ -77,6 +78,10 @@ def dashboard():
     if not report:
         return None
     public = {key: value for key, value in report.items() if key != "scan_status"}
+    config = report.get("config") or {}
+    if is_release_config(config):
+        public["max_entry_risk_pct"] = entry_risk_limit(config)
+        public["pullback_risk_limit_pct"] = family_risk_limit(public["max_entry_risk_pct"], "trend_pullback")
     if "follow_up" not in public and all(report.get(key) for key in ("run_id", "created_at", "as_of", "daily_as_of")):
         try:
             public["follow_up"] = _legacy_followup(report["run_id"], report["created_at"])
@@ -184,10 +189,13 @@ def observe(minute, daily, cutoff, daily_cutoff, config):
         raise ValueError("盘中观察只能使用此前已完成的日K背景")
     if is_release_config(config):
         from skills.trend.release_screen import observe_prefix
-        result = observe_prefix(minute, daily, cutoff)
+        risk_limit = entry_risk_limit(config)
+        result = observe_prefix(minute, daily, cutoff, max_entry_risk_pct=risk_limit)
         if (len(daily) >= 20 and daily.amount.tail(20).mean() >= 30_000_000
                 and _possible_breakout(minute, pd.Timestamp(cutoff))):
-            cfg = MtfConfig(fresh_reversal=True, reversal_cycle_reset=True)
+            # Earlier base-confirmation archives used the MTF observation limit.
+            cap = risk_limit if "max_entry_risk_pct" in config or config.get("release_label") in {"v1.5", "v1.6"} else MtfConfig.max_risk_pct
+            cfg = MtfConfig(fresh_reversal=True, reversal_cycle_reset=True, max_risk_pct=cap)
             event = confirmation_today(minute_context(minute, cfg), cfg)
             if event:
                 result["base_confirmation"] = event

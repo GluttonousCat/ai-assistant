@@ -58,8 +58,11 @@ def test_unknown_result_and_invalid_pagination(monkeypatch):
 def test_official_catalog_exposes_only_the_released_strategy():
     rows = client().get("/api/v1/quant/strategies").json()["data"]
     assert [(row["id"], row["version"], row["timeframes"]) for row in rows] == [
-        ("dual_volume_release", "v1.4", ["60F"])
+        ("dual_volume_release", "v1.6", ["60F"])
     ]
+    assert rows[0]["max_entry_risk_pct"] == 8
+    assert (rows[0]["position_weight"], rows[0]["support_priority_pct"]) == (.20, 4)
+    assert rows[0]["family_max_entry_risk_pct"] == {"trend_pullback": 5, "base_rebound": 8}
 
 
 @pytest.mark.parametrize(("net", "benchmark", "met"), [
@@ -80,7 +83,8 @@ def test_interim_portfolio_keeps_the_unmet_twelve_percent_target(monkeypatch):
                   diagnostics=dict(excess_pp=25.26, hourly_drawdown_pct=2.90))
     monkeypatch.setattr(service, "load_run", lambda *args: report)
     goal = service.result("run")["current_target"]
-    assert goal == {**service.strategies()[0]["return_target"], "met": False}
+    assert goal == {**service.RUNNER_TARGET, "met": False}
+    assert service.strategies()[0]["return_target"]["minimum_net_pct"] == 10
     report["metrics"]["total_return_pct"] = 12
     assert service.result("run")["current_target"]["met"]
     report["diagnostics"]["hourly_drawdown_pct"] = 3.51

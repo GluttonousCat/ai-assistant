@@ -58,6 +58,10 @@ def tracking_history(end):
     return repository.tracking_history(end)
 
 
+def published_tracking_history(end):
+    return repository.tracking_history(end, published_only=True)
+
+
 def intraday_report(run_id=None):
     from storage.repositories.intraday_watch import read_report
     return read_report(run_id)

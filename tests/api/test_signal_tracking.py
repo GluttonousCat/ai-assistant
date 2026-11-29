@@ -48,8 +48,9 @@ def test_unavailable_history_returns_404_and_chart_is_pinned_to_run(monkeypatch)
 
 def test_static_episode_route_is_not_mistaken_for_a_stock_code(monkeypatch):
     seen = []
-    monkeypatch.setattr("api.market_api.episode_tracking", lambda view: seen.append(view) or {"data": []})
+    monkeypatch.setattr("api.market_api.episode_tracking", lambda view, *, cohort: seen.append((view, cohort)) or {"data": []})
     c = client()
     assert c.get("/api/v1/market/tracking/episodes?view=archive").status_code == 200
-    assert seen == ["archive"]
+    assert c.get("/api/v1/market/tracking/episodes?view=archive&cohort=latest").status_code == 200
+    assert seen == [("archive", None), ("archive", "latest")]
     assert c.get("/api/v1/market/tracking/episodes?view=bad").status_code == 422

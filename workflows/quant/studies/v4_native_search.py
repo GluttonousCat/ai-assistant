@@ -22,9 +22,9 @@ def native_extension():
     )
 
 
-def load_native_study(folder):
-    series, context, provenance = load_study(folder)
-    series, bank = include_native(series, folder)
+def load_native_study(folder, *, max_entry_risk_pct=4.0):
+    series, context, provenance = load_study(folder, max_entry_risk_pct=max_entry_risk_pct)
+    series, bank = include_native(series, folder, max_entry_risk_pct=max_entry_risk_pct)
     return series, context, {**provenance, "native_events": bank}
 
 

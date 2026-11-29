@@ -2,10 +2,16 @@
 import numpy as np
 import pandas as pd
 
+from skills.trend import family_risk_limit
 from skills.trend.wyckoff import sign_of_strength
 
 
 WATCH_VERSION = 2
+_FAMILIES = {
+    "低位反转": "base_rebound", "筑底后突破": "base_rebound",
+    "放量突破": "trend_pullback", "首次缩量回踩守稳": "trend_pullback",
+    "缩量回调再启动": "trend_pullback",
+}
 
 
 def _recovery_watches(f):
@@ -47,7 +53,7 @@ def _recovery_watches(f):
     return events
 
 
-def watch_events(frame):
+def watch_events(frame, *, max_entry_risk_pct=4.0):
     f = frame
     recoveries = _recovery_watches(f)
     reversal = (f.setup.eq("reversal") & f.risk_ok & f.effort_60f.ge(1)
@@ -81,8 +87,10 @@ def watch_events(frame):
         if kind is None and i in recoveries:
             kind, level, extra = recoveries[i]
         if kind:
+            limit = family_risk_limit(max_entry_risk_pct, _FAMILIES[kind])
             events.append(dict(label=kind, at=pd.Timestamp(row.bar_end).isoformat(),
                                level=float(level), volume_ratio=float(row.effort_60f),
                                risk_pct=float(row.risk_pct), support=float(row.support),
-                               within_risk=bool(row.risk_ok), **extra))
+                               max_entry_risk_pct=limit,
+                               within_risk=bool(row.support > 0 and 0 < row.risk_pct <= limit), **extra))
     return events

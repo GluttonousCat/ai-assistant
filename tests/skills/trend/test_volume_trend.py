@@ -52,6 +52,24 @@ def test_missing_or_disagreeing_halves_preserve_hourly_baseline():
         assert not bar.late_supply_pressure
 
 
+@pytest.mark.parametrize(("setup", "within"), [("reversal", True), ("pullback", False)])
+def test_family_entry_cap_preserves_support_and_requires_native_confirmation(setup, within):
+    h, m, index = _frames(setup)
+    original = hourly_trend_signals(h, m, index).iloc[-1]
+    # Translate both price grids to put the same structure 6% above its stop.
+    shift = original.close - (original.close - original.support) / .06
+    for frame in (h, m):
+        frame[["open", "high", "low", "close"]] -= shift
+    old = hourly_trend_signals(h, m, index).iloc[-1]
+    new = hourly_trend_signals(h, m, index, max_entry_risk_pct=8).iloc[-1]
+    assert new.risk_pct == pytest.approx(6)
+    assert new.support == old.support and new.setup == old.setup == setup
+    assert not old.risk_ok and not old.eligible
+    assert new.risk_ok == new.eligible == within
+    missing = hourly_trend_signals(h, m.iloc[:-1], index, max_entry_risk_pct=8).iloc[-1]
+    assert missing.risk_ok == within and not missing.eligible
+
+
 def test_market_and_effort_consume_only_available_prefix():
     h, m, index = _frames()
     history = hourly_trend_signals(h, m, index)

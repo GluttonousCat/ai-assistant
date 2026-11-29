@@ -13,6 +13,7 @@ from core.local_state import read_json, write_json
 from skills.quant.service import return_target
 from skills.quant.swing_exit import SwingExit
 from skills.quant.v4_bid_curve import declare_limits
+from skills.trend import family_risk_limit
 from skills.trend.resonance import EXECUTION, RELEASE
 from tools.market.backtest_data import publish_run
 from workflows.quant.backtests.mtf import window_series
@@ -97,6 +98,9 @@ def reserved_probes(report, stocks, ctx, plan):
             else:
                 price = data["open"][i] * (1 + plan.base.slippage)
                 risk = 100 * (1 - sig["stop"] / (price * data["scale"][i]))
+                ceiling = min(plan.base.max_entry_risk_pct, ctx.policies[clock[step-1].normalize()].max_entry_risk_pct)
+                if ceiling > 4:
+                    ceiling = min(ceiling, family_risk_limit(plan.base.max_entry_risk_pct, sig["family"]))
                 if limit is not None and data["scale"][i-1] != data["scale"][i]:
                     reason = "除权撤单"
                 elif limit is not None and price >= limit - 1e-8:
@@ -107,7 +111,7 @@ def reserved_probes(report, stocks, ctx, plan):
                     reason = "涨跌停约束"
                 elif risk <= 0:
                     reason = "开盘已失守支撑"
-                elif risk > min(4, plan.base.max_entry_risk_pct, ctx.policies[clock[step-1].normalize()].max_entry_risk_pct):
+                elif risk > ceiling + 1e-10:
                     reason = "开盘至支撑距离超限"
                 elif order["debit"] == 0:
                     reason = "资金、风险预算或最小交易数量"
@@ -213,9 +217,11 @@ def publish_verified(panel, reference, output, *, staged_runner=False):
     results = read_json(output / "results.json", strict=True)
     manifest = read_json(panel / "manifest.json", strict=True)
     diagnostics = {}
+    release, execution = ("v1.4", "proportional-runner-1") if staged_runner else ("v1.3", "hourly-participation-1")
+    if (release, execution) != (RELEASE, EXECUTION):
+        raise ValueError("Archived accounts cannot publish into the active release")
     if staged_runner:
-        if ((RELEASE, EXECUTION) != ("v1.4", "proportional-runner-1")
-                or ledger["report_sha256"] != "3c6fe41fa077ce9ffede54dadaa09f3ef10d5cb6b6d4f150eabdbde7f8f67e4a"):
+        if ledger["report_sha256"] != "3c6fe41fa077ce9ffede54dadaa09f3ef10d5cb6b6d4f150eabdbde7f8f67e4a":
             raise ValueError("This portfolio is not the approved interim release")
         from workflows.quant.studies.hourly_drawdown import run as audit_hourly
         audit_hourly(panel, output)
@@ -223,7 +229,7 @@ def publish_verified(panel, reference, output, *, staged_runner=False):
         if hourly > 3.5:
             raise ValueError("Hourly drawdown exceeds the interim risk limit")
         diagnostics.update(interim_release=True, hourly_drawdown_pct=hourly)
-    elif results.get("strategy_version") != RELEASE or results.get("execution_version") != EXECUTION:
+    elif results.get("strategy_version") != release or results.get("execution_version") != execution:
         raise ValueError("Portfolio version differs from the active release")
     if (digest(reference / "sector_gap" / "summary.json") != results["inputs"]["breadth"]
             or digest(path) != ledger["report_sha256"] or digest(panel / "manifest.json") != results["inputs"]["panel"]
@@ -241,12 +247,12 @@ def publish_verified(panel, reference, output, *, staged_runner=False):
     recent = {d["date"]: d["day"]["advance"] for d in days[-10:]}
     if list(recent) != list(curve.index[-10:].strftime("%Y-%m-%d")):
         raise ValueError("Market protection observations must end on the audited account date")
-    suite = str(uuid5(NAMESPACE_URL, EXECUTION + ledger["report_sha256"]))
+    suite = str(uuid5(NAMESPACE_URL, execution + ledger["report_sha256"]))
     run_id = str(uuid5(NAMESPACE_URL, suite + "/combined"))
     publish_run(dict(report, run_id=run_id, suite_id=suite, timeframe="60F", strategy_id="dual_volume_release",
-                     strategy_version=RELEASE, execution_version=EXECUTION, universe_mode="combined",
+                     strategy_version=release, execution_version=execution, universe_mode="combined",
                      start=report["equity"][0]["date"], end=report["equity"][-1]["date"], guard_seed=recent,
-                     diagnostics=dict(**diagnostics, group_label="沪深合并", allocation_revision=EXECUTION, benchmark_pct=last.hs300,
+                     diagnostics=dict(**diagnostics, group_label="沪深合并", allocation_revision=execution, benchmark_pct=last.hs300,
                      excess_pp=last.strategy-last.hs300, proposals=report["execution_audit"]["signals"],
                      reservations=sum(d["probes"] for d in report["reservations"]),
                      input_source="按当日有效行业及名称筛选。2026 年固定名单样本内回放。")))

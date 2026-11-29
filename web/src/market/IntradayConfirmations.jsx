@@ -9,7 +9,7 @@ const HOURLY = { ...TRACKING, show_replay_watches: true }
 const stamp = (value) => String(value || '').replace('T', ' ').slice(0, 16)
 const number = (value) => Number.isFinite(value) ? value.toFixed(2) : '—'
 
-export function ConfirmationChart({ row, runId }) {
+export function ConfirmationChart({ row, runId, replay }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -40,7 +40,7 @@ export function ConfirmationChart({ row, runId }) {
     {data ? <>
       <button className="trend-chart-reset" type="button" onClick={() => setFocus((value) => value + 1)}>定位信号</button>
       <TrendChart data={data} config={row.at ? HOURLY : TRACKING} instrumentKey={`${runId}:${code}:${confirmation}`}
-        stop={row.stop_price ?? row.level} stopLabel={row.at ? '观察参考位' : '原结构防守'} referenceLabel={row.at ? `已发布 · ${row.label}` : '放量确认'} focusSignal={focus} />
+        stop={row.stop_price ?? row.level} stopLabel={row.at ? '观察参考位' : '原结构防守'} referenceLabel={row.at ? `${replay ? '历史重算' : '已发布'} · ${row.label}` : '放量确认'} focusSignal={focus} />
     </> : error ? <div className="trend-notice error" role="alert">{error} <button className="btn ghost" type="button" onClick={() => {
       setError('')
       setAttempt((value) => value + 1)

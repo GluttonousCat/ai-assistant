@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 
+from skills.trend import family_risk_limit
 
 NAMES = ("first_retest", "gap_recovery", "box_breakout")
 FIELDS = ("open", "high", "low", "close", "volume")
@@ -180,7 +181,7 @@ def detect_native(hour, halves, daily):
     )
 
 
-def native_orders(stocks, frames, days, market_states):
+def native_orders(stocks, frames, days, market_states, *, max_entry_risk_pct=4.0):
     days = pd.DatetimeIndex(days).normalize()
     codes = pd.Index([s.code for s in stocks])
     daily = {
@@ -210,6 +211,8 @@ def native_orders(stocks, frames, days, market_states):
     complete = liquid & all_slots & (rows >= 0)
     plan = {s.code: [] for s in stocks}
     for name, (hit, stop) in patterns.items():
+        family = "base_rebound" if name == "gap_recovery" else "trend_pullback"
+        cap = family_risk_limit(max_entry_risk_pct, family) + (1e-12 if max_entry_risk_pct > 4 else 0)
         risk = 100 * (1 - stop / cl)
         eod = np.repeat(daily["close"], 4, axis=0)
         closing_risk = 100 * (1 - stop / eod)
@@ -217,9 +220,9 @@ def native_orders(stocks, frames, days, market_states):
             hit
             & np.repeat(complete, 4, axis=0)
             & (risk > 0)
-            & (risk <= 4)
+            & (risk <= cap)
             & (closing_risk > 0)
-            & (closing_risk <= 4)
+            & (closing_risk <= cap)
         )
         keep &= eod >= cl - 0.5 * f["atr"]
         for slot in range(3):
@@ -253,9 +256,7 @@ def native_orders(stocks, frames, days, market_states):
             plan[codes[j]].append(
                 dict(
                     i=int(rows[d, j]),
-                    family="base_rebound"
-                    if name == "gap_recovery"
-                    else "trend_pullback",
+                    family=family,
                     preferred=True,
                     leg=trigger,
                     stop=float(stop[i, j]),

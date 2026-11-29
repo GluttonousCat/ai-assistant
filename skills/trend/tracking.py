@@ -104,7 +104,9 @@ def follow_up(signal_date=None, now=None):
     calendar = tracking_calendar(chosen["date"], end[:10])
     frame = scan_daily_inputs([r["ts_code"] for r in rows], chosen["date"], end) if rows else None
     grouped = {code: part.to_dict(orient="records") for code, part in frame.groupby("ts_code")} if frame is not None and not frame.empty else {}
-    results = [{**r, "follow_up": performance(grouped.get(r["ts_code"], []), chosen["date"], calendar)} for r in rows]
+    reconstructed = bool(snapshot["metadata"].get("reconstructed"))
+    results = [{**r, "reconstructed": reconstructed,
+                "follow_up": performance(grouped.get(r["ts_code"], []), chosen["date"], calendar)} for r in rows]
     ready = [r["follow_up"]["latest_return_pct"] for r in results if r["follow_up"]["latest_return_pct"] is not None]
     return {"dates": available, "signal_date": chosen["date"], "run_id": chosen["run_id"],
             "version": snapshot.get("version"), "published_at": snapshot.get("created_at"),
@@ -125,7 +127,7 @@ def follow_up_chart(code, run_id, timeframe="1D", now=None):
         latest = load_dashboard(code=code)
         if latest and latest["version"] == snapshot["version"] and str(latest["as_of"]) <= end:
             source = latest
-        config = chart_config(config, next(iter(source["data"]), {}), source["run_id"])
+        config = chart_config(source["metadata"]["config"], next(iter(source["data"]), {}), source["run_id"])
     result = stock_detail(code, snapshot["metadata"]["start"], end, config, timeframe)
     signal_date = str(snapshot["as_of"])[:10]
     signal_bars = [r for r in result["data"] if str(r["bar_end"])[:10] == signal_date]

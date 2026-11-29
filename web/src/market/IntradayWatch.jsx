@@ -90,6 +90,7 @@ export default function IntradayWatch({ industries, query, onQueryChange }) {
     {error && <div className="trend-notice error" role="alert">{error}</div>}
     {busy && !report ? <div className="trend-placeholder">正在读取已发布盘中观察…</div> : !report?.as_of ? <div className="trend-placeholder">{report?.note || '等待离线采集与扫描完成。'}</div> : <>
       <div className="intraday-scope"><b>观察截止 {String(report.as_of).replace('T', ' ').slice(0, 16)}</b><span>今日已收盘{slots.length}根 · 日K背景截至 {String(report.daily_as_of).slice(0, 10)}</span><p>{report.score_scope}。所有记录均为观察，等待盘后30F量价与仓位复核。</p></div>
+      {report.historical_replay && <p className="trend-notice" role="status">历史重算 · {report.config?.release_label}。本轮按当时已收盘的行情重新评分。当时尚未发布本版盘后名单，历史跟踪缺少来源。</p>}
       <MarketBreadth value={report.market_breadth} />
       <div className="intraday-filters intraday-search">
         <label htmlFor="intraday-stock-search">查找标的</label>
@@ -98,14 +99,16 @@ export default function IntradayWatch({ industries, query, onQueryChange }) {
           ? `量价观察 ${matches.watches?.length || 0} 条 · 底部确认 ${matches.confirmations?.length || 0} 只 · 评分候选 ${matches.candidates.length} 只 · 历史跟踪 ${matches.followup?.length || 0} 只`
           : '搜索本轮量价观察、底部确认、评分候选和历史跟踪'}</small>
       </div>
-      <HourlyWatches key={`${report.run_id}:${query.trim().toUpperCase()}`} rows={matches.watches} runId={report.run_id} version={report.hourly_watch_version} industries={industries} scores={scores} searching={Boolean(query.trim())} />
-      <IntradayFollowUp rows={matches.followup} industries={industries} searching={Boolean(query.trim())} />
+      <HourlyWatches key={`${report.run_id}:${query.trim().toUpperCase()}`} rows={matches.watches} runId={report.run_id} version={report.hourly_watch_version} industries={industries} scores={scores} searching={Boolean(query.trim())} replay={report.historical_replay} />
+      {report.followup_status !== 'source_unavailable' && <IntradayFollowUp rows={matches.followup} industries={industries} searching={Boolean(query.trim())} />}
       <IntradayConfirmations key={`${report.run_id}:${report.created_at}`} rows={matches.confirmations} runId={report.run_id} industries={industries} searching={Boolean(query.trim())} />
       <h3 className="intraday-section-title">盘中观察信号 <ScreenVersionBadge version={report.strategy_version} /></h3>
       <div className="tracking-stats intraday-stats">
         <div><span>采集范围</span><strong>{report.universe}<small>只</small></strong><p>{report.config?.universe_scope === 'sh_sz_non_st' ? '沪深 A 股 · 排除 ST 与退市' : '当前已保存的非ST股票池'}</p></div>
         <div><span>已完成前缀可得</span><strong>{report.collected}<small>只</small></strong><p>{report.collection_failed}只获取不完整，未据此推荐</p></div>
-        <div><span>盘中观察候选 · ＞{report.minimum_score}分</span><strong>{candidates.length}<small>只</small></strong><p>复用现行60F结构 · 保留风险门槛</p></div>
+        <div><span>盘中观察候选 · ＞{report.minimum_score}分</span><strong>{candidates.length}<small>只</small></strong><p>{report.pullback_risk_limit_pct != null && report.pullback_risk_limit_pct !== report.max_entry_risk_pct
+          ? `结构风险上限 · 趋势回调 ${report.pullback_risk_limit_pct}% / 底部反转 ${report.max_entry_risk_pct}%`
+          : report.max_entry_risk_pct != null ? `结构风险上限 ${report.max_entry_risk_pct}%` : '按本轮 60F 结构风险筛选'}</p></div>
         <div><span>今日新达标</span><strong>{candidates.filter((r) => r.new_today).length}<small>只</small></strong><p>包括新结构和本日转入的既有结构</p></div>
       </div>
       <div className="intraday-filters"><select aria-label="盘中机会类型" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">全部机会</option><option value="trend_pullback">趋势回调</option><option value="base_rebound">底部反转</option></select><select aria-label="盘中观察阶段" value={stage} onChange={(e) => setStage(e.target.value)}><option value="">全部观察</option><option value="new">今日新达标</option><option value="continued">其他观察</option></select><span>{rows.length}只 · 免费网页行情快照，非实时推送</span></div>

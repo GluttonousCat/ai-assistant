@@ -99,14 +99,15 @@ def excursions(report, series, clock):
 
 
 def prepare(panel, ref, *, hourly_rotation=False, flat_probe=False, entry_min_score=RESONANCE_MIN_SCORE,
-            weak_index_probe=False):
+            weak_index_probe=False, max_entry_risk_pct=4.0, inspect_portfolio=None):
     receipt = read_json(ref / "inputs.json", strict=True)
     if any(digest(ref / k) != v for k, v in receipt["files"].items()):
         raise ValueError("Historical classifications differ from the frozen research inputs")
-    stocks, ctx, _ = load_native_study(panel)
+    stocks, ctx, _ = load_native_study(panel, max_entry_risk_pct=max_entry_risk_pct)
     stocks, ctx, eligible, _ = select(panel, ref, stocks, ctx, read_json(panel / "manifest.json", strict=True),
                                       leadership=True, hourly_rotation=hourly_rotation, flat_probe=flat_probe,
-                                      entry_min_score=entry_min_score, weak_index_probe=weak_index_probe)
+                                      entry_min_score=entry_min_score, weak_index_probe=weak_index_probe,
+                                      max_entry_risk_pct=max_entry_risk_pct, inspect_portfolio=inspect_portfolio)
     return attach_bars(panel, stocks), ctx, eligible
 
 

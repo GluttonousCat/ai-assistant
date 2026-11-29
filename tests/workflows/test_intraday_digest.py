@@ -7,6 +7,14 @@ from jobs import market_digest_scheduler, send_intraday_digest as midday, send_m
 from tools.notifications.email import SmtpSettings
 
 
+def test_reconstructed_round_cannot_be_sent_as_an_original_observation(monkeypatch):
+    report = {"run_id": "2026-11-19_1130", "as_of": "2026-11-19 11:30:00",
+              "daily_as_of": "2026-11-18 15:00:00", "historical_replay": True, "follow_up": []}
+    monkeypatch.setattr(midday, "intraday_report", lambda *args: report)
+    assert midday._morning_report("2026-11-19") is None
+    assert midday._morning_report("2026-11-19", preview=True) is None
+
+
 def test_midday_starts_1155_shanghai_and_skips_weekends():
     scheduler = market_digest_scheduler.MiddayDigestScheduler()
     before = datetime(2026, 11, 20, 3, 54, tzinfo=timezone.utc)

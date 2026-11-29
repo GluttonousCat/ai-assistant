@@ -5,9 +5,10 @@ from statistics import median
 
 from skills.trend import RESONANCE_MIN_SCORE
 
-RELEASE = "v1.4"
+RELEASE = "v1.6"
 VERSION = "60f-resonance-" + RELEASE
-EXECUTION = "proportional-runner-1"
+EXECUTION = "support-priority-20-1"
+MAX_ENTRY_RISK_PCT = 8.0
 MODE = "resonance"
 BENCHMARKS = {
     "000001.SH": "上证指数", "399001.SZ": "深证成指", "399006.SZ": "创业板指",
@@ -119,15 +120,21 @@ def sector_context(members, returns, industries, index_returns, *, hourly_rotati
     return context, audit
 
 
-def score_setup(evidence, context, *, minimum=RESONANCE_MIN_SCORE):
+def entry_risk_limit(config):
+    return config.get("max_entry_risk_pct", 8.0 if config.get("release_label") in {"v1.5", "v1.6"} else 4.0)
+
+
+def score_setup(evidence, context, *, minimum=RESONANCE_MIN_SCORE, maximum_risk_pct=4.0):
     if not context:
         return None
     risk, location, effort = (evidence.get(k) for k in ("closing_risk_pct", "close_location", "effort_60f"))
     if not all(x is not None and isfinite(x) for x in (risk, location, effort)):
         return None
-    if not 0 < risk <= 4 or not 0 <= location <= 1 or effort <= 0:
+    tolerance = 1e-12 if maximum_risk_pct > 4 else 0.0
+    if not 0 < risk <= maximum_risk_pct + tolerance or not 0 <= location <= 1 or effort <= 0:
         return None
-    score = round(60 + 10 * (1 - risk / 4) + 10 * location
+    # Widen admission without awarding extra points to an existing setup.
+    score = round(60 + 10 * max(0, 1 - risk / 4) + 10 * location
                   + 10 * min(1, max(0, effort - .5)) + 5 * context["breadth"]
                   + 3 * context["board_advance"] + 2 * min(1, max(0, context["index_change_pct"] / 2)), 2)
     return score if score > minimum else None

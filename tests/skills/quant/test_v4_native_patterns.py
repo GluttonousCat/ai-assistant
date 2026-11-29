@@ -128,3 +128,27 @@ def test_only_first_quiet_return_to_breakout_level_can_reclaim():
     assert stop[27, 0] == pytest.approx(100.1 - 0.12)
     effort[26] = 1.5
     assert not _first_retest(high, low, close, atr, effort, location, demand)[0].any()
+
+
+@pytest.mark.parametrize(("name", "cap"), [("box_breakout", 5.), ("gap_recovery", 8.)])
+def test_native_breakout_rechecks_its_output_family_cap_at_the_close(name, cap):
+    stock, frames, days = _native_panel(name)
+    states = ["neutral"] * len(days)
+
+    def breakouts(cap):
+        orders = native_orders([stock], frames, days, states, max_entry_risk_pct=cap)
+        return [s for s in orders["TEST"] if s["evidence"]["native_pattern"] == name]
+
+    signal, = breakouts(4)
+    close = signal["stop"] / (1 - cap / 100)
+    for frame in frames.values():
+        frame.loc[frame.bar_end.eq(stock.times[-1]), ["high", "close"]] = close
+    stock.data["adjusted_close"][-1] = stock.data["adjusted_high"][-1] = close
+    assert not breakouts(4)
+    recovered, = breakouts(8)
+    assert recovered["leg"] == signal["leg"] and recovered["stop"] == signal["stop"]
+    assert recovered["evidence"]["closing_risk_pct"] == pytest.approx(cap)
+    for frame in frames.values():
+        frame.loc[frame.bar_end.eq(stock.times[-1]), ["high", "close"]] += .01
+    stock.data["adjusted_close"][-1] = stock.data["adjusted_high"][-1] = close + .01
+    assert not breakouts(8)

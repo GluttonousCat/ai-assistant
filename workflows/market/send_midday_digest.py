@@ -28,7 +28,8 @@ class PreviousSnapshotUnavailable(ValueError):
 def _morning_report(day, *, preview=False):
     run_id = f"{day}_1130"
     report = intraday_report(run_id)
-    if not report or report.get("run_id") != run_id or report.get("as_of") != f"{day} 11:30:00":
+    if (not report or report.get("historical_replay") or report.get("run_id") != run_id
+            or report.get("as_of") != f"{day} 11:30:00"):
         return None
     daily = str(report.get("daily_as_of") or "").replace("T", " ")
     if daily[11:19] != "15:00:00" or daily[:10] >= str(day):

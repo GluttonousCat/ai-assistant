@@ -9,7 +9,19 @@ from skills.trend.digest import select_stocks
 from skills.trend.release_screen import chart, chart_config
 from workflows.market import release_screen
 from workflows.quant.inputs.v4_context import V4Context
-from skills.quant.resonance_allocation import allocation, sector_strength
+from skills.quant.resonance_allocation import allocation, prioritize_near_support, sector_strength
+
+
+def test_reservations_prioritize_near_support_without_changing_eligibility_or_watch_scores():
+    def signal(score, distance):
+        return dict(score=score, evidence=dict(closing_risk_pct=distance, screen_score=82))
+
+    orders = {"d": signal(0, 4.001), "b": signal(-2, 3), "c": signal(-1, 4), "a": signal(-2, 3)}
+    ranked = prioritize_near_support(orders)
+    assert list(ranked) == ["c", "a", "b", "d"]
+    assert [sig["score"] for sig in ranked.values()] == [0, -1, -2, -3]
+    assert all(ranked[code]["evidence"] == orig["evidence"] for code, orig in orders.items())
+    assert orders["d"]["score"] == 0
 
 
 def test_entry_floor_uses_rounded_screen_score_before_ranking_and_keeps_watch_floor():
@@ -84,17 +96,28 @@ def test_frozen_panel_can_include_stocks_outside_the_release_scope(monkeypatch, 
     )]
     write_json(tmp_path / "manifest.json", {"end": end, "members": rows})
     stocks = [SimpleNamespace(code=m["ts_code"]) for m in rows[:2]]
-    monkeypatch.setattr(release_screen, "load_features", lambda path: (stocks, {"300001.SZ": "缺少行情"}))
-    monkeypatch.setattr(release_screen, "include_native", lambda series, path: (series, None))
+    caps = []
+
+    def frozen_stocks(path, *, max_entry_risk_pct):
+        caps.append(max_entry_risk_pct)
+        return stocks, {"300001.SZ": "缺少行情"}
+
+    def frozen_native(series, path, *, max_entry_risk_pct):
+        caps.append(max_entry_risk_pct)
+        return series, None
+
+    monkeypatch.setattr(release_screen, "load_features", frozen_stocks)
+    monkeypatch.setattr(release_screen, "include_native", frozen_native)
     monkeypatch.setattr(release_screen, "load_v4_context", lambda path: None)
     series, exclusions, _ = release_screen.inputs(end, rows[:1], None, tmp_path)
     assert [s.code for s in series] == ["600001.SH"] and exclusions == {}
+    assert caps == [8., 8.]
 
 
 def test_resonance_keeps_every_qualifying_stock_without_a_daily_quota():
     stamp = pd.Timestamp("2026-11-23 15:00")
     ev = dict(native_30f=True, closing_risk_pct=2, close_location=.9, effort_60f=1.25)
-    signal = dict(i=0, preferred=True, evidence=ev)
+    signal = dict(i=0, family="trend_pullback", preferred=True, evidence=ev)
     stocks = [MarketSeries(str(i), "样本", stamp, pd.DatetimeIndex([stamp]), {}, [signal]) for i in range(8)]
     context = {s.code: dict(breadth=.75, board_advance=.8, index_change_pct=.2) for s in stocks}
     result = release_screen.selected_signals(stocks, stamp.normalize(), context)
@@ -119,6 +142,8 @@ def test_switching_after_first_bar_does_not_backdate_its_strategy(monkeypatch):
     assert scan_intraday.snapshot_for_round("new", "2026-11-23 10:30:00") is old
     assert scan_intraday.snapshot_for_round("new", "2026-11-23 11:30:00") is new
     assert calls == [("2026-11-23", "2026-11-23T10:30:00+08:00")]
+    new["metadata"] = {"reconstructed": True}
+    assert scan_intraday.snapshot_for_round("new", "2026-11-23 11:30:00") is old
 
 
 def test_release_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
@@ -151,7 +176,13 @@ def test_release_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
     )
     policy = replace(fixed_policy(), state="protect", risk_multiplier=0.0)
     ctx = V4Context(clock, {day: policy}, frozenset())
-    monkeypatch.setattr(release_screen, "scan_universe", lambda *a, **kw: [member])
+    universe_queries = []
+
+    def universe(cutoff, *, listed, exact_listed=False):
+        universe_queries.append((cutoff, listed, exact_listed))
+        return [member]
+
+    monkeypatch.setattr(release_screen, "scan_universe", universe)
     monkeypatch.setattr(release_screen, "inputs", lambda *args: ([stock], {}, ctx))
     monkeypatch.setattr(
         release_screen,
@@ -161,6 +192,7 @@ def test_release_snapshot_keeps_blocked_setup_for_digest_and_chart(monkeypatch):
     )
     monkeypatch.setattr(release_screen, "declare_limits", lambda stocks, *args: stocks)
     _, meta, rows = release_screen.scan(day.date())
+    assert universe_queries == [(day.date().isoformat(), True, True)]
     assert meta["strategy_version"] == release_screen.VERSION
     assert meta["eligible"] == 0 and meta["opportunity_watch"] == 1
     signals = select_stocks(dict(metadata=meta, data=rows))
@@ -199,3 +231,7 @@ def test_observation_entry_and_simulated_fill_keep_their_own_bar():
     assert [[(m["stage"], m["replay"]) for m in bar["screen_marks"]] for bar in bars] == [
         [("形态观察", True)], [("入场候选", True)], [("回测买入", False)]
     ]
+    rebuilt = dict(settings, selection_mode="resonance", release_label="v1.5", reconstructed=True,
+                   origin=str(times[0]), decision=str(times[1]), pattern=family)
+    rebuilt_bars = chart(frame, "600001.SH", str(times[-1]), "60F", rebuilt, None)["data"]
+    assert all(mark["replay"] for bar in rebuilt_bars[:2] for mark in bar["screen_marks"])

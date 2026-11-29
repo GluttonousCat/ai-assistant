@@ -5,6 +5,16 @@ import pandas as pd
 
 
 REVISION = "sector-gap-1"
+SUPPORT_PRIORITY_PCT = 4.0
+CAMPAIGN_WEIGHT_LIMIT = .20
+
+
+def prioritize_near_support(orders):
+    """Reserve nearer supports first, retaining the existing lane order within each tier."""
+    ranked = sorted(orders.items(), key=lambda pair: (
+        pair[1]["evidence"]["closing_risk_pct"] > SUPPORT_PRIORITY_PCT, -pair[1]["score"], pair[0],
+    ))
+    return {code: dict(signal, score=-rank) for rank, (code, signal) in enumerate(ranked)}
 
 
 def sector_strength(prices, industries):

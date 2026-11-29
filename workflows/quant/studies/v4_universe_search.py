@@ -279,7 +279,7 @@ def run_search(series, context, folder, provenance, round_number=1, *, extension
     return dest
 
 
-def load_study(folder):
+def load_study(folder, *, max_entry_risk_pct=4.0):
     from workflows.quant.inputs.v4_context import (
         apply_execution_limits,
         load_v4_context,
@@ -287,12 +287,12 @@ def load_study(folder):
     from workflows.quant.inputs.v4_features import _version, load_features
 
     context = load_v4_context(folder)
-    series, excluded = load_features(folder)
+    series, excluded = load_features(folder, max_entry_risk_pct=max_entry_risk_pct)
     series = apply_execution_limits(series, folder)
     provenance = {
         "manifest": digest(folder / "manifest.json"),
         "context": digest(folder / "context.pkl"),
-        "features": digest(_version(folder) / "complete.json"),
+        "features": digest(_version(folder, max_entry_risk_pct) / "complete.json"),
         "limits": digest(folder / "limits/manifest.json"),
         "excluded": excluded,
     }

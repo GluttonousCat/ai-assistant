@@ -9,6 +9,7 @@ import pandas as pd
 
 from skills.quant.metrics import summarize
 from skills.quant.tranches import Inventory, TrancheConfig
+from skills.trend import family_risk_limit
 
 
 def _minimum_order(code):
@@ -120,7 +121,10 @@ def _fill_buy(
     scale = d["scale"][i]
     fill = raw * scale
     risk = (fill - p.stop) / fill
-    if not 0 < risk <= min(base.max_entry_risk_pct, policy.max_entry_risk_pct, 4) / 100:
+    ceiling = min(base.max_entry_risk_pct, policy.max_entry_risk_pct)
+    if ceiling > 4:
+        ceiling = min(ceiling, family_risk_limit(base.max_entry_risk_pct, p.signal["family"]))
+    if not 0 < risk <= ceiling / 100 + 1e-12:
         audit["gap_or_risk_rejected"] += 1
         return 0
     if stage and fill <= p.highest_buy + 1e-10:

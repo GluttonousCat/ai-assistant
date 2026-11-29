@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from skills.trend.wyckoff import WyckoffConfig, features, same_slot_effort
+from skills.trend import family_risk_limit
 
 
 _OHLC = ["open", "high", "low", "close"]
@@ -110,8 +111,15 @@ def _half_evidence(f, half):
     f["confirmed_30f"] = f.half_pattern.ne("")
 
 
+def setup_risk_caps(setups, maximum):
+    # All prices share a factor base; allow only arithmetic noise at equality.
+    eps = 1e-12 if maximum > 4 else 0
+    return np.where(setups.eq("pullback"), family_risk_limit(maximum, "pullback"),
+                    family_risk_limit(maximum, "reversal")) + eps
+
+
 def hourly_trend_signals(hourly: pd.DataFrame, half_hourly: pd.DataFrame,
-                         market: pd.DataFrame) -> pd.DataFrame:
+                         market: pd.DataFrame, *, max_entry_risk_pct=4.0) -> pd.DataFrame:
     """Evaluate one stock, common-adjustment OHLC and raw shares on both grids.
 
     The caller supplies completed bars only. Support uses the input price basis,
@@ -161,7 +169,8 @@ def hourly_trend_signals(hourly: pd.DataFrame, half_hourly: pd.DataFrame,
     cfg = WyckoffConfig()
     f["support"] = np.minimum(floor - cfg.stop_buffer_atr * atr, f.close - atr)
     f["risk_pct"] = (f.close - f.support) / f.close * 100
-    f["risk_ok"] = f.support.gt(0) & f.risk_pct.gt(0) & f.risk_pct.le(cfg.maximum_risk_pct)
+    caps = setup_risk_caps(f.setup, max_entry_risk_pct)
+    f["risk_ok"] = f.support.gt(0) & f.risk_pct.gt(0) & f.risk_pct.le(caps)
     _half_evidence(f, half)
     f["market_state"] = _market_state(f.bar_end, market)
     f["eligible"] = (f.setup.ne("") & f.risk_ok & f.confirmed_30f

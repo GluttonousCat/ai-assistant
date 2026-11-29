@@ -37,7 +37,7 @@ def support_exit(episode, calendar, cutoff, daily, minute):
     if price is None or factor is None or first not in calendar:
         return None
     floor = price * factor
-    published = market_timestamp(episode.get("first_published_at"))
+    published = None if episode.get("reconstructed") else market_timestamp(episode.get("first_published_at"))
     below_before = False
     for day in calendar:
         if day <= first:

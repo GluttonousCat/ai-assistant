@@ -29,6 +29,9 @@ def test_two_completed_adjacent_closes_confirm_once_and_only_after_publication()
         candle(DAYS[1]+" 15:00:00", 11, 2)]))
     assert support_exit(ep, DAYS, SECOND, daily, minute) is None
     assert support_exit(ep, DAYS, THIRD, daily, minute) == THIRD
+    late = dict(ep, first_published_at=DAYS[2] + " 16:00:00")
+    assert support_exit(late, DAYS, THIRD, daily, minute) is None
+    assert support_exit(dict(late, reconstructed=True), DAYS, THIRD, daily, minute) == THIRD
     assert support_exit(ep, DAYS, DAYS[2] + " 15:00:00", daily, minute) == THIRD
     published_after_second = {**ep, "first_published_at": DAYS[1]+"T03:45:00+00:00"}
     assert support_exit(published_after_second, DAYS, THIRD, daily, minute) is None
@@ -56,6 +59,10 @@ def test_tracking_archives_broken_structure_preserves_performance_and_allows_fre
     assert active["data"][0]["first_seen"] == DAYS[2]
     assert archived["data"][0]["retired_at"] == SECOND
     assert archived["data"][0]["follow_up"]["latest_return_pct"] == 0
+    archive_day = episodes.episode_tracking("archive", now=now, cohort="latest")
+    assert archive_day["cohort"] == DAYS[0]
+    assert archive_day["counts"] == archived["counts"]
+    assert archive_day["data"] == archived["data"]
 
     monkeypatch.setattr(episodes, "tracking_history", lambda end: [old] if end[:10] < DAYS[2] else [old, new])
     kwargs = {"config": old["metadata"]["config"], "version": old["version"]}

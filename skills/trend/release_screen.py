@@ -4,11 +4,12 @@ import json
 
 import pandas as pd
 
+from skills.trend import family_risk_limit
 from skills.trend.screen_version import is_release_config, screen_version_label
 from skills.trend.volume_trend import hourly_trend_signals
 from skills.trend.hourly_watch import watch_events
 
-from skills.trend.resonance import MODE, VERSION
+from skills.trend.resonance import MODE, VERSION, entry_risk_limit
 
 LABELS = {"base_rebound": "底部反转", "trend_pullback": "趋势回调"}
 
@@ -31,8 +32,9 @@ def chart_evidence(config, code, cutoff):
     from tools.market.trend_data import published_chart_events
 
     run_id = config.get("chart_run_id")
-    return {**config, "fills": release_fills(code, cutoff, include_resonance=config.get("release_label") in {"v1.2", "v1.3", "v1.4"},
-                                             allocation_revision=config.get("allocation_revision", "reserved-1.2")),
+    return {**config, "fills": release_fills(code, cutoff, include_resonance=config.get("release_label") in {"v1.2", "v1.3", "v1.4", "v1.5", "v1.6"},
+                                             allocation_revision=config.get("allocation_revision", "reserved-1.2"),
+                                             reconstructed=bool(config.get("reconstructed"))),
             "published": published_chart_events(run_id, code) if run_id else []}
 
 
@@ -58,8 +60,10 @@ def chart(frame, code, end, timeframe, settings, issue):
         data["eligible"] = False
         data["reversal_ignition"] = False
         if not issue and timeframe == "60F" and len(data) >= 24:
-            features = hourly_trend_signals(data, data.iloc[:0], pd.DataFrame())
-            labels = {pd.Timestamp(e["at"]): e["label"] for e in watch_events(features)}
+            risk_limit = entry_risk_limit(settings)
+            features = hourly_trend_signals(data, data.iloc[:0], pd.DataFrame(),
+                                            max_entry_risk_pct=risk_limit)
+            labels = {pd.Timestamp(e["at"]): e["label"] for e in watch_events(features, max_entry_risk_pct=risk_limit)}
             data["replay_watch"] = pd.to_datetime(data.bar_end).map(labels)
         if not issue and timeframe == "60F" and settings.get("origin"):
             mark = pd.to_datetime(data.bar_end).eq(pd.Timestamp(settings["origin"]))
@@ -84,7 +88,7 @@ def chart(frame, code, end, timeframe, settings, issue):
 
             for event in settings.get("screen_events", []):
                 if pd.Timestamp(event["at"]) <= pd.Timestamp(end):
-                    replay = settings.get("selection_mode") != MODE
+                    replay = settings.get("selection_mode") != MODE or bool(settings.get("reconstructed"))
                     add(event["origin"], "形态观察", event["family"], replay)
                     if event["entry"]:
                         add(event["at"], "入场候选", event["family"], replay)
@@ -93,8 +97,8 @@ def chart(frame, code, end, timeframe, settings, issue):
                 add(event["origin"], "形态观察", event["family"], event.get("replay", False), label)
                 if event["entry"]:
                     add(event["at"], "入场候选", event["family"], event.get("replay", False), label)
-            add(settings.get("origin"), "形态观察", settings.get("pattern"))
-            add(settings.get("decision"), "入场候选", settings.get("pattern"))
+            add(settings.get("origin"), "形态观察", settings.get("pattern"), bool(settings.get("reconstructed")))
+            add(settings.get("decision"), "入场候选", settings.get("pattern"), bool(settings.get("reconstructed")))
             for fill in settings.get("fills", []):
                 at = pd.Timestamp(fill["at"])
                 if at.time() == pd.Timestamp("09:30").time():
@@ -114,7 +118,7 @@ def chart(frame, code, end, timeframe, settings, issue):
     )
 
 
-def observe_prefix(minute, daily, cutoff):
+def observe_prefix(minute, daily, cutoff, *, max_entry_risk_pct=4.0):
     cutoff = pd.Timestamp(cutoff)
     liquidity = daily.amount.tail(20).mean() if len(daily) >= 20 else 0
     if not liquidity >= 30_000_000 or len(minute) < 24:
@@ -123,22 +127,29 @@ def observe_prefix(minute, daily, cutoff):
     current = pd.to_datetime(tail.bar_end).dt.normalize().eq(cutoff.normalize())
     if not (current & tail.close.ge(tail.open)).any():
         return {"status": "filtered"}
-    frame = hourly_trend_signals(minute, minute.iloc[:0], pd.DataFrame())
+    frame = hourly_trend_signals(minute, minute.iloc[:0], pd.DataFrame(), max_entry_risk_pct=max_entry_risk_pct)
     today = frame.loc[frame.bar_end.dt.normalize().eq(cutoff.normalize())]
-    notices = [e for e in watch_events(frame) if e["at"][:10] == cutoff.date().isoformat()]
+    notices = [e for e in watch_events(frame, max_entry_risk_pct=max_entry_risk_pct)
+               if e["at"][:10] == cutoff.date().isoformat()]
+    return observe_session(today, notices, cutoff, liquidity, max_entry_risk_pct)
+
+
+def observe_session(today, notices, cutoff, liquidity, max_entry_risk_pct):
+    """Evaluate the completed hours of one session on its adjustment basis."""
     extras = {"hourly_watches": notices} if notices else {}
     triggers = today.loc[today.setup.ne("") & today.risk_ok]
     if triggers.empty:
         return {"status": "filtered", **extras}
     event = triggers.iloc[-1]
+    family = "trend_pullback" if event.setup == "pullback" else "base_rebound"
+    limit = family_risk_limit(max_entry_risk_pct, family)
     stop, close = float(event.support), float(today.close.iloc[-1])
-    risk = 100 * (1 - stop / close)
+    risk = 100 * (close - stop) / close
     if (
-        not 0 < risk <= 4
+        not 0 < risk <= limit
         or today.loc[today.bar_end.gt(event.bar_end), "low"].le(stop).any()
     ):
         return {"status": "filtered", **extras}
-    family = "trend_pullback" if event.setup == "pullback" else "base_rebound"
     return dict(
         **extras,
         status="candidate",
@@ -152,6 +163,7 @@ def observe_prefix(minute, daily, cutoff):
         pattern_label=LABELS[family],
         stop_price=stop,
         risk_pct=risk,
+        max_entry_risk_pct=limit,
         bar_end=str(cutoff),
         checks=[],
         reason=f"60F{LABELS[family]}出现量价承接，等待盘后30F、市况和全池排序复核",

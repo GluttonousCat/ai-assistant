@@ -5,7 +5,7 @@ import IndustryLabel from './IndustryLabel'
 const PAGE_SIZE = 8
 const number = (value) => Number.isFinite(value) ? value.toFixed(2) : '—'
 
-export default function HourlyWatches({ rows, runId, version, industries, scores, searching }) {
+export default function HourlyWatches({ rows, runId, version, industries, scores, searching, replay }) {
   const [selected, setSelected] = useState('')
   const [kind, setKind] = useState('')
   const [page, setPage] = useState(1)
@@ -41,9 +41,9 @@ export default function HourlyWatches({ rows, runId, version, industries, scores
             {scores.has(row.ts_code) && <small className="hourly-score">本轮评分 {number(scores.get(row.ts_code))}</small>}</span>
           <span className="hourly-watch-event"><time dateTime={row.at}>{clock}</time> {row.label}</span>
           <span>同时段量比 {number(row.volume_ratio)}×</span>
-          <span className={withinRisk === false ? 'confirmation-over-limit' : ''}>结构风险 {number(row.risk_pct)}%{withinRisk === false ? ' · 超限' : withinRisk === true ? ' · 限内' : ''}</span>
+          <span className={withinRisk === false ? 'confirmation-over-limit' : ''}>结构风险 {number(row.risk_pct)}%{row.max_entry_risk_pct != null && ` / 上限 ${row.max_entry_risk_pct}%`}{withinRisk === false ? ' · 超限' : withinRisk === true ? ' · 限内' : ''}</span>
           <span className="confirmation-chart-toggle">{open ? '收起图表' : '查看 60F'}</span></button>
-          {open && <ConfirmationChart row={row} runId={runId} />}</li>
+          {open && <ConfirmationChart row={row} runId={runId} replay={replay} />}</li>
       })}</ul>
       {pages > 1 && <nav className="hourly-watch-pages" aria-label="量价信号分页">
         <button type="button" className="trend-chart-reset" disabled={current === 1} onClick={() => setPage(current - 1)}>上一页</button>

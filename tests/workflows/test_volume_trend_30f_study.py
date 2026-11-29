@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from skills.quant.prepare import MarketSeries
 from workflows.quant.studies.volume_trend_30f import daily_orders
@@ -42,6 +43,18 @@ def test_cancel_plan_after_later_loss_of_support_even_if_close_recovers():
     stock, frame = _inputs()
     frame.loc[2, "low"] = 96.0
     assert not any(arm.signals for arm in daily_orders(frame, stock).values())
+
+
+@pytest.mark.parametrize(("family", "stop"), [("pullback", 95.), ("reversal", 92.)])
+def test_closing_risk_cap_uses_the_selected_family_and_keeps_the_original_stop(family, stop):
+    stock, frame = _inputs()
+    frame.loc[0, "setup"] = family
+    frame["support"] = stop
+    assert not daily_orders(frame, stock)["hourly_30f"].signals
+    signal, = daily_orders(frame, stock, max_entry_risk_pct=8.)["hourly_30f"].signals
+    assert signal["stop"] == stop
+    frame["support"] = stop - .01
+    assert not daily_orders(frame, stock, max_entry_risk_pct=8.)["hourly_30f"].signals
 
 
 def test_incomplete_session_or_close_giveback_cannot_be_traded():
