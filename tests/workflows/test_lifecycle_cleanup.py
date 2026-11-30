@@ -3,7 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from jobs import lifecycle, quant_worker, zsxq_scheduler
+from jobs import lifecycle, quant_worker
+from tests.conftest import lifespan_scheduler_factories
 from tools.auth import users
 
 
@@ -36,21 +37,12 @@ def test_shutdown_cleans_started_jobs_on_application_error_and_continues_after_s
     )
     monkeypatch.setattr(users, "ensure_auth_schema", lambda: None)
     monkeypatch.setattr(quant_worker, "run_worker", worker)
-    monkeypatch.setattr(lifecycle, "get_scheduler", lambda: scheduler("daily"))
-    monkeypatch.setattr(
-        lifecycle,
-        "get_intraday_scheduler",
-        lambda: scheduler("intraday", failed_start=True),
-    )
-    monkeypatch.setattr(
-        lifecycle, "get_digest_scheduler", lambda: scheduler("mail", failed_stop=True)
-    )
-    monkeypatch.setattr(lifecycle, "get_midday_scheduler", lambda: scheduler("midday"))
-    monkeypatch.setattr(lifecycle, "get_report_digest_scheduler", lambda: scheduler("report-mail"))
-    monkeypatch.setattr(
-        zsxq_scheduler, "get_zsxq_scheduler", lambda: scheduler("reports")
-    )
-    monkeypatch.setattr(zsxq_scheduler, "get_offpeak_scheduler", lambda: scheduler("offpeak"))
+    failures = {"intraday": {"failed_start": True}, "digest": {"failed_stop": True}}
+    for module, name, label in lifespan_scheduler_factories():
+        monkeypatch.setattr(
+            module, name,
+            lambda label=label, failed=failures.get(label, {}): scheduler(label, **failed),
+        )
 
     async def scenario():
         async with lifecycle.lifespan(SimpleNamespace(state=SimpleNamespace())):
@@ -59,18 +51,24 @@ def test_shutdown_cleans_started_jobs_on_application_error_and_continues_after_s
     with pytest.raises(ValueError, match="application failure"):
         asyncio.run(scenario())
     assert calls == [
-        "daily-start",
+        "scheduler-start",
         "intraday-start",
-        "mail-start",
+        "probe-start",
+        "limit_board-start",
+        "digest-start",
         "midday-start",
-        "report-mail-start",
-        "reports-start",
+        "report_digest-start",
+        "zsxq-start",
+        "download-start",
         "offpeak-start",
         "worker-stop",
         "offpeak-stop",
-        "reports-stop",
-        "report-mail-stop",
+        "download-stop",
+        "zsxq-stop",
+        "report_digest-stop",
         "midday-stop",
-        "mail-stop",
-        "daily-stop",
+        "digest-stop",
+        "limit_board-stop",
+        "probe-stop",
+        "scheduler-stop",
     ]

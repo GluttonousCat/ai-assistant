@@ -210,8 +210,9 @@ def test_repeated_start_owns_one_loop_and_stop_wakes_long_wait(monkeypatch):
 
 def test_lifespan_starts_and_stops_mail_even_when_quotes_are_disabled(monkeypatch):
     import jobs.lifecycle as lifespan_module
+    from jobs import quant_worker
+    from tests.conftest import lifespan_scheduler_factories
     from tools.auth import users as accounts
-    from jobs import zsxq_scheduler
 
     calls = []
 
@@ -220,6 +221,9 @@ def test_lifespan_starts_and_stops_mail_even_when_quotes_are_disabled(monkeypatc
 
     async def noop():
         pass
+
+    async def worker(stop_event):
+        await stop_event.wait()
 
     monkeypatch.setattr(
         lifespan_module,
@@ -231,26 +235,13 @@ def test_lifespan_starts_and_stops_mail_even_when_quotes_are_disabled(monkeypatc
         ),
     )
     monkeypatch.setattr(accounts, "ensure_auth_schema", lambda: None)
-    monkeypatch.setattr(
-        lifespan_module,
-        "get_digest_scheduler",
-        lambda: SimpleNamespace(start=lambda: calls.append("mail-start"), stop=stop),
-    )
-    monkeypatch.setattr(
-        lifespan_module, "get_scheduler", lambda: SimpleNamespace(stop=noop)
-    )
-    monkeypatch.setattr(
-        lifespan_module,
-        "get_intraday_scheduler",
-        lambda: SimpleNamespace(start=lambda: None, stop=noop),
-    )
-    monkeypatch.setattr(lifespan_module, "get_midday_scheduler",
-                        lambda: SimpleNamespace(start=lambda: None, stop=noop))
-    monkeypatch.setattr(lifespan_module, "get_report_digest_scheduler",
-                        lambda: SimpleNamespace(start=lambda: None, stop=noop))
-    monkeypatch.setattr(
-        zsxq_scheduler, "get_zsxq_scheduler", lambda: SimpleNamespace(stop=noop)
-    )
+    monkeypatch.setattr(quant_worker, "run_worker", worker)
+    for module, name, label in lifespan_scheduler_factories():
+        mail = label == "digest"
+        monkeypatch.setattr(module, name, lambda mail=mail: SimpleNamespace(
+            start=(lambda: calls.append("mail-start")) if mail else (lambda: None),
+            stop=stop if mail else noop,
+        ))
 
     async def scenario():
         async with lifespan_module.lifespan(SimpleNamespace(state=SimpleNamespace())):
