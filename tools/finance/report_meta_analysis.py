@@ -23,8 +23,10 @@ Table schema (fin.report_meta):
     market     market (A-shares/US stocks/HK stocks/macro/commodity/industry/other)
 
 Entry points:
-    analyze_report_meta(report_id)   single report
-    analyze_pending(limit)           batch (auto-invoked by the scheduler after ingest)
+    analyze_report_meta(report_id, llm)          single report
+    analyze_pending(limit, llm, force, offset)   batch (auto-invoked by the scheduler after ingest)
+The model client is passed in by the caller (harness/llm.py get_analysis_llm()): the
+factory routes the model, injects the thinking switch and meters the call.
 """
 from __future__ import annotations
 
@@ -34,15 +36,12 @@ import re
 from typing import Any, Dict
 
 from core.config import get_config
-from core.offpeak import OffPeakEnded, check_model_window
+from core.offpeak import OffPeakEnded
 from core.logger import get_logger
 from storage.repositories import report_analysis
 from storage.pg_schema import ensure_report_analysis_columns
 
 logger = get_logger(__name__)
-
-# Model (can be overridden by config llm.models.analysis.model)
-META_MODEL = "deepseek-v4-flash-0731"
 
 META_EXTRACT_PROMPT = """你是研报文件名清洗与元数据提取引擎。处理下面的研报文件名, 严格只输出一个 JSON 对象 (无解释、无代码块):
 {{"title": "…", "org": "…", "target": "…", "industry": "…", "region": "…", "market": "…"}}
@@ -108,36 +107,10 @@ def ensure_meta_columns() -> None:
     ensure_report_analysis_columns()
 
 
-def _get_llm():
-    """Metadata analysis client (overridden by config llm.models.analysis.model)"""
-    from openai import OpenAI
-    cfg = get_config()
-    model = cfg.get("llm.models.analysis.model") or META_MODEL
-    return OpenAI(api_key=cfg.openai_api_key, base_url=cfg.openai_base_url,
-                  timeout=120.0), model
-
-
-def _thinking_kwargs() -> Dict[str, Any]:
-    """
-    Thinking switch and output budget: same priority chain as llm/client.py
-    (purpose override llm.models.analysis.enable_thinking > global
-    llm.enable_thinking > default on).
-    """
-    cfg = get_config()
-    et = cfg.get("llm.models.analysis.enable_thinking")
-    if et is None:
-        et = cfg.get("llm.enable_thinking", True)
-    kw: Dict[str, Any] = {"extra_body": {"enable_thinking": bool(et)}}
-    mt = cfg.get("llm.max_tokens")
-    if mt:
-        kw["max_tokens"] = int(mt)
-    return kw
-
-
 _parse_json = parse_json_response
 
 
-def analyze_report_meta(report_id: int, force: bool = False) -> bool:
+def analyze_report_meta(report_id: int, llm, force: bool = False) -> bool:
     """
     Single report: extract institution/subject/industry/region/market from
     the file name and store it. Already extracted (org+industry present) and
@@ -158,17 +131,10 @@ def analyze_report_meta(report_id: int, force: bool = False) -> bool:
 
     # The name is read and the result written in two short transactions, so no
     # pooled connection is held while the model thinks.
-    client, model = _get_llm()
-    if check_model_window():
-        client = client.with_options(max_retries=0)
-    # Thinking switch/budget sourced identically to LLMClient (config llm.enable_thinking / llm.max_tokens)
-    resp = client.chat.completions.create(
-        model=model,
-        messages=[{"role": "user",
-                   "content": META_EXTRACT_PROMPT.format(filename=filename)}],
+    data = _parse_json(llm.invoke(
+        [{"role": "user", "content": META_EXTRACT_PROMPT.format(filename=filename)}],
         temperature=0.0,
-        **_thinking_kwargs())
-    data = _parse_json(resp.choices[0].message.content or "")
+    ))
     if not data:
         logger.warning(f"#{report_id} LLM Analysis 解析失败: {filename[:40]}")
         return False
@@ -194,7 +160,7 @@ def _file_meta_fields(data: Dict[str, Any], filename: str) -> Dict[str, Any]:
 
 
 def analyze_pending(limit: int = 50, force: bool = False,
-                    offset: int = 0) -> int:
+                    offset: int = 0, *, llm) -> int:
     """Batch: process reports missing metadata (force=True re-extracts
     everything via limit/offset)"""
     ensure_meta_columns()
@@ -204,7 +170,7 @@ def analyze_pending(limit: int = 50, force: bool = False,
     n = 0
     for rid in ids:
         try:
-            if analyze_report_meta(rid, force=force):
+            if analyze_report_meta(rid, llm, force=force):
                 n += 1
         except OffPeakEnded:
             raise

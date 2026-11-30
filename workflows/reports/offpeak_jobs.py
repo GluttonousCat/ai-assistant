@@ -23,6 +23,7 @@ def _extract_batch(limit, report_id=None):
 
 
 def _extract_report(report_id):
+    from harness.llm import get_analysis_llm
     from skills.report.parse import parse_report
     from tools.finance.report_analysis import load_report
     from tools.finance.report_meta_analysis import analyze_report_meta
@@ -30,7 +31,7 @@ def _extract_report(report_id):
     row = load_report(report_id)
     if (row and (row.get("file_name") or "").lower().endswith((".pdf", ".doc", ".docx"))
             and row.get("analysis_status") not in ("done", "failed")):
-        analyze_report_meta(report_id)
+        analyze_report_meta(report_id, get_analysis_llm())
         # The layout parse writes the body block by block before analysis; where it cannot run,
         # the text layer or whole-page OCR still provide the body.
         parse_report(report_id)
@@ -51,6 +52,7 @@ def _annual_repair(path, attempts, dry_run):
 
 @observed("offpeak_documents", "闲时文档任务")
 def process_pending():
+    from harness.llm import get_analysis_llm
     from skills.beta_alpha.analysis.chain_extract import extract_chain
     from skills.beta_alpha.prompts import CHAIN_EXTRACT_PROMPT
     from workflows.reports.digest import generate
@@ -68,7 +70,7 @@ def process_pending():
         "report_structure": structure_report,
         "report_chain": lambda report_id: extract_chain(report_id, CHAIN_EXTRACT_PROMPT, retry_errors=True),
         "report_translate": translate_report,
-        "report_metadata": analyze_pending,
+        "report_metadata": lambda **parameters: analyze_pending(llm=get_analysis_llm(), **parameters),
         "report_digest": generate,
         "report_upgrade": upgrade,
         "annual_repair": _annual_repair,

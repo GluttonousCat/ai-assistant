@@ -116,22 +116,25 @@ def test_queue_survives_cutoff_and_repeated_submission(monkeypatch, tmp_path):
 
 
 def test_no_daytime_sdk_call_for_single_report_metadata(monkeypatch):
+    from types import SimpleNamespace
+    from harness import llm
     from tools.finance import report_meta_analysis as metadata
 
-    client, saved = Mock(), Mock()
+    sdk, saved = Mock(), Mock()
     monkeypatch.setattr(metadata, "ensure_meta_columns", lambda: None)
-    monkeypatch.setattr(metadata, "get_config", lambda: Mock(openai_api_key=True))
+    monkeypatch.setattr(metadata, "get_config", lambda: SimpleNamespace(openai_api_key="key"))
     monkeypatch.setattr(metadata.report_analysis, "file_name_source",
                         lambda _: {"file_name": "研报.pdf"})
     monkeypatch.setattr(metadata.report_analysis, "save_file_meta", saved)
-    monkeypatch.setattr(metadata, "_get_llm", lambda: (client, "model"))
+    client = llm.get_analysis_llm()      # the window gate lives in the shared client
+    client.client = sdk
     with monkeypatch.context() as m:
         m.setattr(offpeak, "is_offpeak", lambda: True)
         with offpeak.background_models():
             m.setattr(offpeak, "is_offpeak", lambda: False)
             with pytest.raises(offpeak.OffPeakEnded):
-                metadata.analyze_report_meta(42)
-    assert not client.mock_calls
+                metadata.analyze_report_meta(42, client)
+    assert not sdk.mock_calls
     saved.assert_not_called()
 
 
@@ -236,7 +239,8 @@ def test_offpeak_report_is_parsed_before_it_is_analyzed(monkeypatch):
     order = []
     monkeypatch.setattr("tools.finance.report_analysis.load_report",
                         lambda _: order.append("load") or {"file_name": "note.pdf", "analysis_status": "none"})
-    monkeypatch.setattr("tools.finance.report_meta_analysis.analyze_report_meta", lambda _: order.append("meta"))
+    monkeypatch.setattr("tools.finance.report_meta_analysis.analyze_report_meta",
+                        lambda *args: order.append("meta"))
     monkeypatch.setattr("skills.report.parse.parse_report", lambda _: order.append("parse") or False)
     monkeypatch.setattr(offpeak_jobs, "_extract_batch", lambda *args: order.append("batch"))
     offpeak_jobs._extract_report(7)

@@ -205,6 +205,12 @@ def get_nl2sql_llm(**kwargs) -> LLMClient:
     return LLMClient(purpose="nl2sql", **kwargs)
 
 
+def get_analysis_llm(**kwargs) -> LLMClient:
+    """Short analysis purposes such as reading a report's metadata from its file name."""
+    kwargs.setdefault("timeout", 120.0)
+    return LLMClient(purpose="analysis", **kwargs)
+
+
 def get_vision_llm(**kwargs) -> LLMClient:
     """Vision purpose (image-only PDF OCR)."""
     kwargs.setdefault("timeout", 180.0)
