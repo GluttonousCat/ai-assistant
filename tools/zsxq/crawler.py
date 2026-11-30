@@ -1,17 +1,18 @@
 # -*- encoding: utf-8 -*-
 """Collect and store group topics."""
-import logging
-
 import requests
 import time
 import random
 from typing import Dict, Optional
 from datetime import datetime, timedelta
 
+from core.logger import get_logger
 from storage.sqlite.topics import TopicsDatabase
 from core.paths import PathManager
 from core.helpers import clean_cookie, decrement_time
 from tools.zsxq.anti_detect import AntiDetectManager
+
+logger = get_logger(__name__)
 
 
 class ZSXQCrawler:
@@ -46,7 +47,7 @@ class ZSXQCrawler:
         self._show_db_status()
 
     def log(self, message: str):
-        print(message)
+        logger.info(message)
         if self.log_callback:
             self.log_callback(message)
 
@@ -213,7 +214,7 @@ class ZSXQCrawler:
             dt = dt + timedelta(milliseconds=1)
             return dt.strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + '+0800'
         except Exception as e:
-            logging.info(e)
+            logger.warning(f"评论分页时间戳无法后移, 沿用原值: {e}")
             return time_str
 
     def crawl_latest(self, count: int = 20) -> Dict[str, int]:

@@ -127,3 +127,16 @@ def test_database_from_before_the_failure_columns_gets_them(tmp_path):
     db.commit()
     db.update_status(1, "failed", error="HTTP 404")
     assert (db.get_file_by_id(1)["fail_count"], db.get_file_by_id(1)["last_error"]) == (1, "HTTP 404")
+
+
+def test_progress_reaches_the_tools_log_instead_of_print(downloader_, monkeypatch, capsys):
+    """The monitor page reads the bucket logs; print only reached the stdout capture."""
+    seen = Mock()
+    monkeypatch.setattr(downloader, "logger", seen)
+    callback = Mock()
+
+    downloader_.log_callback = callback
+    downloader_.log("📥 话题附件: 研报.pdf")
+    seen.info.assert_called_once_with("📥 话题附件: 研报.pdf")
+    callback.assert_called_once_with("📥 话题附件: 研报.pdf")
+    assert capsys.readouterr().out == ""

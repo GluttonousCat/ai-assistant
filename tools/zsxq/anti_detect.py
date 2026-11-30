@@ -7,6 +7,10 @@ import random
 import time
 from typing import Dict
 
+from core.logger import get_logger
+
+logger = get_logger(__name__)
+
 
 class AntiDetectManager:
     """Anti-detection manager."""
@@ -57,5 +61,5 @@ class AntiDetectManager:
     def long_delay(self):
         """Long sleep."""
         delay = random.uniform(60, 120)  # 60-120 seconds
-        print(f"🛌 长休眠: {delay:.1f}秒")
+        logger.info(f"🛌 长休眠: {delay:.1f}秒")
         time.sleep(delay)

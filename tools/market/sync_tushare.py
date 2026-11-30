@@ -384,11 +384,8 @@ class TusharePgSyncer:
         if not self.config.tushare_token:
             raise ValueError("未配置 TUSHARE_TOKEN (.env)")
         # Direct connection to the Tushare API, bypassing system proxies
-        # (flaky proxies once crashed the backfill)
-        import os
-        for _k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-            os.environ.pop(_k, None)
-        os.environ.setdefault("NO_PROXY", "*")
+        # (flaky proxies once crashed the backfill). core.net, imported at the top
+        # of this module, applies that to the whole process.
 
     def run(self, start=None, end=None,
             tables: Optional[Iterable[str]] = None, *, resume: bool = True,

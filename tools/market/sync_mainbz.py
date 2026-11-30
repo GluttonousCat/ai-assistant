@@ -45,7 +45,7 @@ from tools.market.sync_financial import (
 )
 import core.net  # noqa: F401  (force direct connection, bypass flaky proxy)
 
-logger = get_logger("sync_mainbz")
+logger = get_logger(__name__)
 
 API_SLEEP = 0.35          # same throttle as sync_financial
 TABLE = "fina_mainbz"     # watermark key name in fin.sync_meta

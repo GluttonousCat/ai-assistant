@@ -64,8 +64,8 @@ class FileDownloader:
         self.log(f"📁 下载目录: {self.download_dir}")
 
     def log(self, message: str):
-        """Log output."""
-        print(message)
+        """Progress goes to the tools log (and its stdout mirror), not to print."""
+        logger.info(message)
         if self.log_callback:
             self.log_callback(message)
 
