@@ -6,6 +6,7 @@ import pytest
 
 fitz = pytest.importorskip("fitz")
 
+from tools.pdf import parse as pdf_parse
 from tools.pdf.layout import Region
 from tools.pdf.parse import _keys, _lines, _stamps, parse_pdf
 
@@ -256,6 +257,22 @@ def test_words_form_table_rows_where_no_grid_is_drawn(tmp_path):
     doc.close()
     blocks = parse_pdf(str(path), lambda image, zoom: [Region("table", 0.9, (40, 200, 400, 270))]).pages[0]["blocks"]
     assert blocks[0]["text"] == "Year | Revenue\n2025 | 100\n2026 | 120"
+
+
+def test_a_stamp_cut_by_a_cell_border_stays_out_of_the_table(tmp_path):
+    path = tmp_path / "stamped.pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    for y, row in enumerate((("Year", "Revenue"), ("2025", "100"), ("2026", "120"))):
+        for x, cell in zip((60, 200), row):
+            page.insert_text((x, 220 + 20 * y), cell, fontsize=9)
+    page.insert_text((150, 260), STAMP[:6], fontname="china-s", fontsize=10)      # the stamp's first piece...
+    page.insert_text((150, 280), STAMP[6:], fontname="china-s", fontsize=10)      # ...and its second one
+    doc.save(str(path))
+    doc.close()
+    with fitz.open(str(path)) as doc:
+        cells, _header = pdf_parse._table(doc[0], (40, 200, 400, 290), pdf_parse._keys((150, 252, 240, 288), STAMP))
+    assert cells == [["Year", "Revenue"], ["2025", "100"], ["2026", "120"]]
 
 
 def test_readers_fill_the_blocks_of_a_scan(tmp_path):

@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 PAGE_MARK = "[[PDF_PAGE:{}]]"
 DPI, CROP_DPI = 150, 200
 # Raised whenever a change alters the blocks a file yields, so parses stored by an older logic are made again.
-PARSE_VERSION = 2
+PARSE_VERSION = 3
 # A stitched image stays near one page in height, so its text keeps the pixels it had on the page.
 STITCH_HEIGHT, STITCH_BAR = 2600, 34
 # Shares of the page area: below the first an image is a logo or an icon; on a page that has a
@@ -471,8 +471,9 @@ def _table(page, box, stamps) -> tuple[list[list[str]], int]:
     import fitz
 
     clip = fitz.Rect(box)
+    marks = [_squash(key[0]) for key in stamps]
     words = [w for w in page.get_text("words", clip=clip)
-             if clip.contains(((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) and not _keys(w[:4], w[4]) & stamps]
+             if clip.contains(((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) and not _stamp(w[4], marks)]
     if not words:
         return [], 0
     words.sort(key=lambda w: ((w[1] + w[3]) / 2, w[0]))
@@ -565,6 +566,14 @@ def _fold_labels(cells, owner, height) -> list:
                 continue
         kept.append(cell)
     return kept
+
+
+def _stamp(word, marks) -> bool:
+    """Whether a word of a table is a stamp or a piece of one. Where a stamp crosses a cell
+    border it is cut in two, so a piece of a stamp's text counts; a word too short to be a
+    piece does not."""
+    word = _squash(word)
+    return any(word == mark or len(word) >= 3 and word in mark for mark in marks)
 
 
 def _cells(line, height) -> list:
@@ -695,6 +704,10 @@ def _stitch(crops) -> Image.Image:
 
 def _space(text) -> str:
     return " ".join(text.split())
+
+
+def _squash(text) -> str:
+    return "".join(str(text or "").split())
 
 
 def _flat(text) -> str:
