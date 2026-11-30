@@ -16,7 +16,10 @@ def main(application="app:app"):
     parser.add_argument("--port", type=int, default=config.get("app.port", 9001),
                         help="HTTP port (default: %(default)s)")
     args = parser.parse_args()
-    uvicorn.run(application, host=args.host, port=args.port, log_level="info")
+    # SSE streams never close by themselves; without a limit the shutdown waits
+    # for them forever and the schedulers inside the application keep running.
+    uvicorn.run(application, host=args.host, port=args.port, log_level="info",
+                timeout_graceful_shutdown=int(config.get("app.graceful_timeout", 10)))
 
 
 if __name__ == "__main__":

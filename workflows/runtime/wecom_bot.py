@@ -65,6 +65,7 @@ STREAM_DEADLINE_S = 330    # WeCom streaming caps at 6 minutes; close early with
 PUSH_INTERVAL_S = 1.5      # refresh throttle during the delta phase (streaming is full-refresh; no need for high frequency)
 MAX_CONTENT_BYTES = 20000  # official per-frame limit 20480 bytes; leave headroom
 RETRY_MAX_S = 30           # reconnect backoff cap
+STABLE_AFTER_S = 60        # a connection that carried traffic this long earns an immediate reconnect
 
 
 def _req_id(prefix: str) -> str:
@@ -199,7 +200,11 @@ class WecomBotBridge:
                                     "上一问还在处理中, 请稍候再发。", True)
             return
         try:
-            await self._answer(ws, req_id, stream_id, text, session_id)
+            # Each chat replays only its own conversations and reads files as a local caller.
+            from harness.caller import Caller, as_caller
+            from harness.trajectory import file_prefix
+            with as_caller(Caller(scope=file_prefix(session_id))):
+                await self._answer(ws, req_id, stream_id, text, session_id)
         finally:
             lock.release()
 
@@ -279,34 +284,49 @@ class WecomBotBridge:
             if time.monotonic() - self._last_recv > DEAD_AFTER_S:
                 raise ConnectionError(f"{DEAD_AFTER_S}s 未收到任何帧, 判定连接死亡")
 
+    async def _receive(self, ws) -> None:
+        """Consume frames until the peer closes the connection."""
+        async for msg in ws:
+            if msg.type != aiohttp.WSMsgType.TEXT:   # CLOSE/CLOSING/ERROR → end iteration
+                logger.warning("非文本帧/关闭: %s", msg.type.name)
+                break
+            self._last_recv = time.monotonic()
+            frame = json.loads(msg.data)
+            cmd = frame.get("cmd") or ""
+            if not cmd:   # auth/heartbeat ack (errcode returned in-frame)
+                if frame.get("errcode"):
+                    logger.warning("企微 ack 异常: errcode=%s %s",
+                                   frame.get("errcode"), frame.get("errmsg"))
+                elif not self._authed:
+                    self._authed = True
+                    logger.info("订阅成功, 机器人已上线 (bot_id=%s…)", self.bot_id[:8])
+                continue
+            if cmd == "aibot_msg_callback":
+                asyncio.create_task(self._safe_handle(ws, frame))
+            elif cmd == "aibot_event_callback":
+                logger.info("事件回调: %s", str(frame.get("body"))[:120])
+            else:
+                logger.debug("其他帧 cmd=%s", cmd)
+
     async def _serve(self, ws) -> None:
         self._last_recv = time.monotonic()
         self._authed = False
-        hb = asyncio.create_task(self._heartbeat(ws))
+        heartbeat = asyncio.create_task(self._heartbeat(ws))
+        receiving = asyncio.create_task(self._receive(ws))
         try:
-            async for msg in ws:
-                if msg.type != aiohttp.WSMsgType.TEXT:   # CLOSE/CLOSING/ERROR → end iteration
-                    logger.warning("非文本帧/关闭: %s", msg.type.name)
-                    break
-                self._last_recv = time.monotonic()
-                frame = json.loads(msg.data)
-                cmd = frame.get("cmd") or ""
-                if not cmd:   # auth/heartbeat ack (errcode returned in-frame)
-                    if frame.get("errcode"):
-                        logger.warning("企微 ack 异常: errcode=%s %s",
-                                       frame.get("errcode"), frame.get("errmsg"))
-                    elif not self._authed:
-                        self._authed = True
-                        logger.info("订阅成功, 机器人已上线 (bot_id=%s…)", self.bot_id[:8])
-                    continue
-                if cmd == "aibot_msg_callback":
-                    asyncio.create_task(self._safe_handle(ws, frame))
-                elif cmd == "aibot_event_callback":
-                    logger.info("事件回调: %s", str(frame.get("body"))[:120])
-                else:
-                    logger.debug("其他帧 cmd=%s", cmd)
+            # Whichever ends first ends the connection: a silent peer by the
+            # heartbeat, a closing peer by the receive loop. The heartbeat's
+            # error has to reach run(); left alone it was never observed and a
+            # half-open socket kept the bridge silent.
+            done, _ = await asyncio.wait(
+                {heartbeat, receiving}, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                task.result()
         finally:
-            hb.cancel()
+            heartbeat.cancel()
+            receiving.cancel()
+            await asyncio.gather(heartbeat, receiving, return_exceptions=True)
 
     async def _safe_handle(self, ws, frame: Dict[str, Any]) -> None:
         try:
@@ -323,6 +343,7 @@ class WecomBotBridge:
     async def run(self) -> None:
         backoff = 1
         while True:
+            connected = time.monotonic()
             try:
                 async with aiohttp.ClientSession() as session:
                     async with session.ws_connect(WSS_URL, max_msg_size=2**22,
@@ -332,13 +353,17 @@ class WecomBotBridge:
                                               "headers": {"req_id": _req_id("sub")},
                                               "body": {"bot_id": self.bot_id,
                                                        "secret": self.secret}})
-                        backoff = 1
+                        connected = time.monotonic()
                         await self._serve(ws)
                         logger.warning("连接结束, 准备重连")
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001 any network glitch -> backoff and reconnect
                 logger.warning("连接异常: %s; %ss 后重连", e, backoff)
+            # Resetting after a short-lived connection turned a rejected or kicked
+            # subscription into a one-second reconnect storm.
+            if self._authed and time.monotonic() - connected >= STABLE_AFTER_S:
+                backoff = 1
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, RETRY_MAX_S)
 
