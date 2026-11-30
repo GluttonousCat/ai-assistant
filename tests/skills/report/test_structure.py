@@ -125,6 +125,12 @@ def test_a_number_counts_only_where_its_metric_meets_its_period():
     flat = {"cells": [["Fiscal Year Ending", "12/25", "12/26e"], ["EPS (US$)**", "(0.25)", "0.08"]]}
     assert structure._placed(flat, "EPS (US$)**", "12/25", "(0.25)")
     assert not structure._placed(flat, "EPS", "12/25", "(0.25)") and not structure._placed(flat, "EPS (US$)**", "12/26e", "0.25")
+    # A label too long for its column wraps onto the row under it, which prints no number.
+    wrapped = {"cells": [["Fiscal Year Ending", "12/25", "12/26e"], ["ModelWare net inc (US", "(533)", "172"], ["$ mn)", "", ""]]}
+    assert structure._placed(wrapped, "ModelWare net inc (US", "12/26e", "172")
+    assert structure._placed(wrapped, "ModelWare net inc (US$ mn)", "12/26e", "172")
+    assert structure._in_row(wrapped["cells"], "ModelWare net inc (US$ mn)", "(533)")
+    assert not structure._placed(wrapped, "ModelWare net inc (US$ mn)", "12/26e", "(533)")
     # A label printed once in the middle of the columns it spans, over a row that names each column.
     spanning = {"cells": [["YE 31 Dec", "", "", "FY2026", "", "", "", "FY2027", "", "", ""],
                          ["Figures in Rmb mn", "Old", "New", "change", "", "", "Old", "New", "change", "", ""],

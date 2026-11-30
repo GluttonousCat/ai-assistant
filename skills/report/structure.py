@@ -353,12 +353,25 @@ def _revised(cells, head, metric, period, value, side) -> bool:
         return False
     columns = [column for column in _under(head, period) if _side(head, column) == side]
     return any(column < len(row) and _squash(row[column]) == value
-               for row in cells if metric in [_squash(cell) for cell in row] for column in columns)
+               for row, own in zip(cells, _labelled(cells)) if metric in own for column in columns)
+
+
+def _labelled(cells) -> list:
+    """For each row, the labels it answers to: its own cells and, where a long label wraps, each
+    cell joined with the label pieces printed on the numberless rows under it."""
+    labels = []
+    for index, row in enumerate(cells):
+        pieces = [_squash(cell) for cell in cells[index + 1]] if index + 1 < len(cells) \
+            and not any(_quantity(cell) for cell in cells[index + 1]) else []
+        own = [_squash(cell) for cell in row]
+        labels.append(set(own) | {label + piece for label in own if label and not _quantity(label)
+                                  for piece in pieces if piece})
+    return labels
 
 
 def _in_row(cells, metric, value) -> bool:
     return any(_squash(value) in [_squash(cell) for cell in row]
-               for row in cells if _squash(metric) in [_squash(cell) for cell in row])
+               for row, own in zip(cells, _labelled(cells)) if _squash(metric) in own)
 
 
 def _placed(block, metric, period, value) -> bool:
@@ -367,15 +380,16 @@ def _placed(block, metric, period, value) -> bool:
     metric, period, value = _squash(metric), _squash(period), _squash(value)
     if not metric or not period or not value or not cells:
         return False
-    across = any(metric in [_squash(cell) for cell in row] for row in head)     # laid out sideways: metrics head the columns
-    body = cells[len(head):] if across else cells
+    labels = _labelled(cells)
+    across = any(metric in labels[index] for index in range(len(head)))   # laid out sideways: metrics head the columns
+    body = range(len(head), len(cells)) if across else range(len(cells))
     if across:
         columns = [c for row in head for c, cell in enumerate(row) if _squash(cell) == metric]
-        return any(_squash(row[0]) == period and any(c < len(row) and _squash(row[c]) == value for c in columns)
-                   for row in body if row)
+        return any(cells[index] and _squash(cells[index][0]) == period
+                   and any(c < len(cells[index]) and _squash(cells[index][c]) == value for c in columns) for index in body)
     columns = _under(head, period)
-    return any(c < len(row) and _squash(row[c]) == value
-               for row in body if metric in [_squash(cell) for cell in row] for c in columns)
+    return any(c < len(cells[index]) and _squash(cells[index][c]) == value
+               for index in body if metric in labels[index] for c in columns)
 
 
 def _head(block) -> list:
