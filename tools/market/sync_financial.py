@@ -39,7 +39,7 @@ import psycopg2
 
 from core.config import get_config
 from core.logger import get_logger
-from storage.pg import PgClient
+from storage.pg import PgClient, is_disconnect
 from storage.pg_schema import init_fin_schema
 import core.net  # noqa: F401  (force direct connection, bypass flaky proxy)
 
@@ -327,6 +327,8 @@ def fetch_recent_financial(pro, table: str, codes: List[str],
                                          ts_code, table_cols, start=fetch_start)
                 break
             except PG_DOWN as e:
+                if not is_disconnect(e):
+                    raise   # a timeout or lock wait says nothing about the connection
                 logger.warning(f"{table} {ts_code} PG 断连 "
                                f"({attempt}/3): {str(e)[:80]}")
                 time.sleep(10 * attempt)
@@ -425,6 +427,8 @@ def sync_dividend_daily(pro, days: int = 2) -> int:
                     done = True
                     break
                 except PG_DOWN as e:
+                    if not is_disconnect(e):
+                        raise
                     logger.warning(f"dividend {param}={d} PG 断连 "
                                    f"({attempt}/3): {str(e)[:80]}")
                     time.sleep(10 * attempt)
@@ -493,6 +497,8 @@ def _upsert_disclosure(df: pd.DataFrame, table_cols: set, label: str) -> int:
                              conflict_keys=FIN_CONFLICT_KEYS["disclosure_date"])
             return len(df)
         except PG_DOWN as e:
+            if not is_disconnect(e):
+                raise
             logger.warning(f"disclosure_date {label} PG 断连 "
                            f"({attempt}/3): {str(e)[:80]}")
             time.sleep(10 * attempt)
@@ -597,6 +603,8 @@ def backfill_fin_table(pro, table: str, codes: List[str],
                 rows = _upsert_stock_fin(pro, table, api_name, fields, ts_code, table_cols)
                 break
             except PG_DOWN as e:
+                if not is_disconnect(e):
+                    raise   # a timeout or lock wait says nothing about the connection
                 logger.warning(f"{table} {ts_code} PG 断连 "
                                f"({attempt}/3): {str(e)[:80]}")
                 time.sleep(10 * attempt)

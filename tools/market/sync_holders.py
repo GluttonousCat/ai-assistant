@@ -22,7 +22,7 @@ from datetime import date
 from typing import Dict, List
 
 from core.logger import get_logger
-from storage.pg import PgClient
+from storage.pg import PgClient, is_disconnect
 from storage.pg_schema import DDL_TOP10_HOLDERS
 
 logger = get_logger(__name__)
@@ -144,6 +144,8 @@ def main() -> int:
                 st = sync(s["ts_code"], s.get("name", ""), args.years)
                 break
             except pg_down as e:   # PG server disconnect: one connection per stock, retry reconnects
+                if not is_disconnect(e):
+                    raise
                 logger.warning(f"top10 {s['ts_code']} PG 断连 "
                                f"({attempt}/{RETRIES}): {str(e)[:80]}")
                 time.sleep(10 * attempt)

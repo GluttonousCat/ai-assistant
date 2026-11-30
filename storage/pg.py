@@ -28,13 +28,46 @@ _CONN_KW = dict(
 )
 
 
+# Error classes for a lost or refused server connection. The driver fills pgcode
+# only when the server reports it, so the class is the other half of the evidence.
+_CONNECTION_ERRORS = (
+    psycopg2.errors.ConnectionException, psycopg2.errors.ProtocolViolation,
+    psycopg2.errors.ConnectionDoesNotExist, psycopg2.errors.ConnectionFailure,
+    psycopg2.errors.SqlclientUnableToEstablishSqlconnection,
+    psycopg2.errors.SqlserverRejectedEstablishmentOfSqlconnection,
+    psycopg2.errors.AdminShutdown, psycopg2.errors.CrashShutdown,
+    psycopg2.errors.CannotConnectNow, psycopg2.errors.TooManyConnections,
+)
+
+
+def is_disconnect(error: BaseException) -> bool:
+    """True when the connection to the server is gone and the same work unit can simply be retried.
+
+    psycopg2 also reports statement timeouts (57014), lock timeouts (55P03) and
+    serialization failures as OperationalError; those leave a healthy connection
+    behind and must not be retried or discarded as if the line had dropped.
+    """
+    if isinstance(error, psycopg2.InterfaceError):
+        return True
+    if not isinstance(error, psycopg2.OperationalError):
+        return False
+    if isinstance(error, _CONNECTION_ERRORS):
+        return True
+    code = getattr(error, "pgcode", None)
+    if code is None:
+        # No SQLSTATE from the server: a plain OperationalError is a connect timeout,
+        # a failed name lookup or a lost socket; a specific subclass says otherwise.
+        return type(error) is psycopg2.OperationalError
+    return code.startswith(("08", "57P")) or code == "53300"
+
+
 def retry_on_disconnect(action):
     """Repeat one idempotent database work unit after a transient disconnect."""
     for attempt in range(3):
         try:
             return action()
-        except (psycopg2.OperationalError, psycopg2.InterfaceError):
-            if attempt == 2:
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as error:
+            if attempt == 2 or not is_disconnect(error):
                 raise
             logger.warning("数据库连接中断，重试当前工作单元 %s/3", attempt + 1)
             time.sleep(attempt + 1)
@@ -117,12 +150,16 @@ class PgPool:
 
     @classmethod
     def get_conn(cls, pool_wait_retries: int = 60, pool_wait_sec: float = 0.1):
-        """Borrow a connection; on pool exhaustion wait with short backoff (concurrency spikes); only connection-level failures rebuild the pool"""
-        assert cls._pool is not None, "PG 连接池未初始化, 请先调用 PgPool.init()"
-        import time
+        """Borrow a connection; on pool exhaustion wait with short backoff (concurrency spikes).
+
+        A connection that fails to open is passed on to the caller as it is. The
+        pool is left alone: psycopg2 adds nothing to it when connect() raises, and
+        rebuilding it here used to close the connections other threads were using."""
         from psycopg2.pool import PoolError
         last: Optional[Exception] = None
-        for attempt in range(pool_wait_retries + 1):
+        for _ in range(pool_wait_retries + 1):
+            if cls._pool is None:
+                cls.init()   # closed meanwhile: a fresh pool costs nobody a connection
             try:
                 return cls._pool.getconn()
             except PoolError as e:
@@ -130,15 +167,6 @@ class PgPool:
                 # (a rebuild would avalanche the waiters)
                 last = e
                 time.sleep(pool_wait_sec)
-            except Exception as e:
-                # Rebuild only on connection-level failure (serialized under lock to
-                # avoid duplicate rebuilds across threads; init has its own lock so it
-                # must be called outside)
-                logger.warning("获取 PG 连接失败，尝试重建连接池: %s", type(e).__name__)
-                with cls._lock:
-                    cls._close_locked()
-                cls.init()
-                return cls._pool.getconn()
         raise PoolError(f"连接池持续耗尽 (等待 {pool_wait_retries} 次仍无可用连接): {last}")
 
     @classmethod
@@ -215,7 +243,7 @@ class PgClient:
             if exc_type is not None:
                 # Connection-level errors (network drop/server disconnect) need no
                 # rollback; mark the connection as broken
-                if isinstance(exc_val, (psycopg2.InterfaceError, psycopg2.OperationalError)) or self.conn.closed:
+                if is_disconnect(exc_val) or self.conn.closed:
                     conn_broken = True
                     logger.error("PG 连接级错误: %s", exc_type.__name__)
                 else:

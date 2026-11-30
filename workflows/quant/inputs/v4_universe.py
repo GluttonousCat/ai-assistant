@@ -5,15 +5,14 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
-import time
 from uuid import uuid4
 
 import pandas as pd
-from psycopg2 import InterfaceError, OperationalError
 
 from core.config import get_config
 from core.local_state import file_lock, read_json, write_json
 from core.logger import get_logger
+from storage.pg import retry_on_disconnect
 from tools.market.backtest_data import (
     benchmarks,
     input_dates,
@@ -198,15 +197,9 @@ def capture_chunk(folder, chunk, members, end):
             return saved
         frames = {}
         for period in ("1D", "60F", "30F"):
-            for attempt in range(3):
-                try:
-                    frames[period] = quotes(chunk["codes"], START, end, period)
-                    break
-                except (OperationalError, InterfaceError):
-                    if attempt == 2:
-                        raise
-                    logger.warning("Retrying V4 capture %s %s", chunk["id"], period)
-                    time.sleep(attempt + 1)
+            frames[period] = retry_on_disconnect(
+                lambda period=period: quotes(chunk["codes"], START, end, period)
+            )
         part = [members[code] for code in chunk["codes"]]
         audit = audit_frames(part, frames)
         _pickle(path, dict(members=part, frames=frames))
