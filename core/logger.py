@@ -14,6 +14,9 @@ Design (normalized 2026-09-10, replacing the old runaway one-file-per-module sch
   defaults INFO/logs/30
 - LOG_DIR anchors to the project root (walk up for config.yaml) so any CWD lands
   logs in the same place
+- Rotation keeps the record: Windows cannot rename a bucket file that another
+  process still holds open, so a blocked rollover writes to the unrotated file
+  and retries a minute later instead of dropping the line
 
 Usage unchanged: from core.logger import get_logger; logger = get_logger(__name__)
 """
@@ -23,6 +26,8 @@ from __future__ import annotations
 import logging
 import sys
 import threading
+import time
+from datetime import datetime
 from functools import lru_cache
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
@@ -59,6 +64,52 @@ def _bucket(name: str) -> str:
     return top if top.isidentifier() else "app"
 
 
+def _notice(message: str) -> None:
+    """One line on stderr; a handler cannot log through a logger without recursing."""
+    try:
+        sys.stderr.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} - core.logger - {message}\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class BucketFileHandler(TimedRotatingFileHandler):
+    """Daily bucket file that keeps its records when rotation is blocked.
+
+    Windows refuses to rename a file that another process still holds open, and
+    the service, workers and sidecar processes all write the same bucket. The
+    base class gives up the record when doRollover() raises; this one writes it
+    to the unrotated file and retries a minute later.
+    """
+
+    retry_after = 60.0
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._retry_at = 0.0
+        self._blocked = False
+
+    def shouldRollover(self, record: logging.LogRecord) -> bool:
+        return time.monotonic() >= self._retry_at and super().shouldRollover(record)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            if self.shouldRollover(record):
+                self.doRollover()
+                if self._blocked:
+                    self._blocked = False
+                    _notice(f"INFO - rotation resumed for {self.baseFilename}")
+        except OSError as error:
+            self._retry_at = time.monotonic() + self.retry_after
+            if not self._blocked:
+                self._blocked = True
+                _notice(f"WARNING - {self.baseFilename} is still held by another process; "
+                        f"records keep being written and rotation is retried every "
+                        f"{int(self.retry_after)}s ({error})")
+        except Exception:
+            self.handleError(record)
+        logging.FileHandler.emit(self, record)
+
+
 class _LogManager:
     """Lazily create loggers per bucket (one file handler per bucket, idempotent in-process)"""
 
@@ -87,7 +138,7 @@ class _LogManager:
 
                 log_dir = _project_root() / str(cfg["dir"])
                 log_dir.mkdir(parents=True, exist_ok=True)
-                fh = TimedRotatingFileHandler(
+                fh = BucketFileHandler(
                     filename=str(log_dir / f"{bucket}.log"),
                     when="D",
                     interval=1,
