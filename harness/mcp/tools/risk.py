@@ -62,7 +62,8 @@ def detect_financial_risk(stock: str) -> Dict[str, Any]:
     gm_vals = [v for _, v in gms if v is not None]
 
     # 1. Gross margin declining for consecutive periods (strictly decreasing over the last 3, cumulative drop >3pp)
-    if len(gm_vals) >= 3 and all(gm_vals[-i - 1] < gm_vals[-i - 2] for i in range(3)):
+    # Three falls need four values; with exactly three the fourth comparison would run off the list.
+    if len(gm_vals) >= 4 and all(gm_vals[-i - 1] < gm_vals[-i - 2] for i in range(3)):
         drop = gm_vals[-1 - 2] - gm_vals[-1]
         if drop > 3:
             add(

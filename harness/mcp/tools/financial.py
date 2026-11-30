@@ -83,7 +83,7 @@ def query_intraday(
         frame = query(hit["ts_code"], start, end, period, limit)
     except ValueError as error:
         raise ToolError(str(error)) from error
-    out = df_payload(frame)
+    out = df_payload(frame, max_rows=limit)
     out.update(
         stock=hit, time_zone="Asia/Shanghai", volume_unit="share", amount_unit="CNY"
     )
