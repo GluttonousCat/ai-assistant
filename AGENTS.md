@@ -43,7 +43,7 @@ workflows/   常驻服务、数据流程、离线研究与自检，按职责分�
                      sync_intraday_30f 非ST池原生30F回补/盘后缺口增量(逐日审计才记ok)+audit_intraday_30f 覆盖与60F合成对账；
                      sync_intraday_15f_index 六个日K跟踪指数的原生15F(新浪滚动窗口约半年, 更早历史免费源皆无; 逐日对指数日K审计);
                      digest_scheduler 调度 11:55 午间和18:00盘后两类邮件，分别保留回执
-             reports/：scheduler 每日00:00及12:00触发 fetch（爬话题、收清单），全天下载器每隔180秒下载一篇，逐篇通过 sync 和 deduplicate 入库及去重；
+             reports/：scheduler 每日00:00及12:00触发 fetch（爬话题、收清单），全天下载器每隔300秒下载一篇、每轮只取一个，逐篇通过 sync 和 deduplicate 入库及去重；
                      morning_scheduler 每日北京时间 07:30 发送近 24 小时研报观点、原文出处和入库目录
              quant/：worker 管理持久队列；inputs 准备回测数据，backtests 运行固定对照，
                      studies 保存正式策略冻结依赖和独立核账入口。
@@ -86,8 +86,10 @@ DB 实时角色校验）、`storage/pg.py`（PgClient 是上下文管理器，�
 
 ```
 00:00/12:00 调度 → 爬话题 + 收集文件清单(轮次本身不下载)
-全天下载器每隔 180 秒下载一篇(zsxq.download_interval_sec, 到期的失败重试优先, 成功后休眠 60-120s)
+全天下载器每隔 300 秒下载一篇、每轮只取一个(zsxq.download_interval_sec, 到期的失败重试优先, 成功后休眠 60-120s)
   ※ 中文翻译版(文件名"中文版-"等, is_chinese_translated)下载/入库层直接过滤, 保留英文原版
+  ※ 接口一旦拒绝账号(401/403), tools/zsxq/pause.py 记下暂停, 采集/下载/手动操作全部不再发请求;
+    cookie 更新、暂停到期或 python -m workflows.reports.fetch --resume 后恢复
   → 逐个附件同步入库、去重，按新 report_id 持久登记待解析任务；启动补抓检查最近一轮完成回执
 北京时间 22:00 至次日 08:00 → 后台提取标题/机构/行业，核对正文观点与预测出处
   (offpeak_processing.workers 个任务并行, 默认 10；后台模型调用的限流/连接/服务端错误在窗口内退避重试)

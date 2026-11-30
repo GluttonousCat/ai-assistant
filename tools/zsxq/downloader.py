@@ -7,7 +7,6 @@ one file at a time.
 import os
 import time
 import random
-import requests
 from typing import Dict, Optional
 
 from core.logger import get_logger
@@ -16,6 +15,7 @@ from storage.sqlite.topics import TopicsDatabase
 from core.paths import PathManager
 from core.helpers import clean_cookie, sanitize_filename, is_chinese_translated
 from tools.zsxq.anti_detect import AntiDetectManager
+from tools.zsxq.pause import ZSXQSession, state as pause_state
 
 logger = get_logger(__name__)
 
@@ -46,7 +46,7 @@ class FileDownloader:
 
         # API config
         self.base_url = "https://api.zsxq.com"
-        self.session = requests.Session()
+        self.session = ZSXQSession()
 
         # Anti-detection
         self.anti_detect = AntiDetectManager(self.cookie)
@@ -185,6 +185,8 @@ class FileDownloader:
     def fetch_file_list(self, count: int = 20, index: str = None,
                        sort: str = "by_create_time") -> Optional[Dict]:
         """Fetch the file list."""
+        if pause_state():                    # nothing is asked while the account is refused
+            return None
         url = f"{self.base_url}/v2/groups/{self.group_id}/files"
         params = {"count": str(count), "sort": sort}
         if index:
@@ -215,6 +217,8 @@ class FileDownloader:
 
     def get_download_url(self, file_id: int) -> Optional[str]:
         """Fetch the download URL."""
+        if pause_state():
+            return None
         url = f"{self.base_url}/v2/files/{file_id}/download_url"
 
         failure = "接口未返回下载地址"
@@ -415,6 +419,9 @@ class FileDownloader:
 
     def _download_rows(self, files) -> Dict[str, int]:
         """Download the selected rows and record each outcome."""
+        if pause_state():                    # a pause is not a failure of the file
+            self.log("⏸ 星球请求已暂停, 本轮不下载")
+            return {'total': 0, 'success': 0, 'failed': 0, 'paused': True}
         if not files:
             self.log("📭 无待下载文件")
             return {'total': 0, 'success': 0, 'failed': 0}

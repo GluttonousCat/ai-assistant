@@ -1,6 +1,5 @@
 # -*- encoding: utf-8 -*-
 """Collect and store group topics."""
-import requests
 import time
 import random
 from typing import Dict, Optional
@@ -11,6 +10,7 @@ from storage.sqlite.topics import TopicsDatabase
 from core.paths import PathManager
 from core.helpers import clean_cookie, decrement_time
 from tools.zsxq.anti_detect import AntiDetectManager
+from tools.zsxq.pause import ZSXQSession, state as pause_state
 
 logger = get_logger(__name__)
 
@@ -29,7 +29,7 @@ class ZSXQCrawler:
         self.db = TopicsDatabase(db_path)
         self.db_path = db_path
 
-        self.session = requests.Session()
+        self.session = ZSXQSession()
 
         self.base_url = "https://api.zsxq.com"
         self.api_endpoint = f"/v2/groups/{group_id}/topics"
@@ -95,6 +95,9 @@ class ZSXQCrawler:
 
     def fetch_topics(self, scope: str = "all", count: int = 20,
                     end_time: Optional[str] = None, is_historical: bool = False) -> Optional[Dict]:
+        if pause_state():
+            self.log("⏸ 星球请求已暂停, 未发送")
+            return None
         self._smart_delay(is_historical)
 
         url = f"{self.base_url}{self.api_endpoint}"
@@ -125,6 +128,8 @@ class ZSXQCrawler:
         return None
 
     def fetch_comments(self, topic_id: int, begin_time: str = None, count: int = 30) -> Optional[Dict]:
+        if pause_state():
+            return None
         url = f"{self.base_url}/v2/topics/{topic_id}/comments"
         params = {'sort': 'asc', 'count': count, 'with_sticky': 'true'}
         if begin_time:

@@ -2,7 +2,7 @@
 
 > 爬虫层完整技术文档: 架构 / 配置 / 反检测 / 数据仓库对接 / 每日定时抓取 / 实测接入
 > 对应 PRD: F4 研报一致性校验 (M4) 的数据采集端
-> 更新时间: 2026-11-25
+> 更新时间: 2026-11-30
 > 关联文档: `PRD.md`, `data_process.md` (数据层)
 
 > **历史文档**（2026-11-30 核对）：反检测与抓取协议部分仍有效；调度时刻、运行入口与命令以
@@ -106,13 +106,16 @@ ZSXQ_GROUP_ID=your-group-id
 | 长休眠 (下载后) | 60-120 秒 | 大文件下载后暂停 |
 | 请求头完整化 | Cookie + X-Request-Id + Sec-Ch-Ua 等 | 模拟真实浏览器 |
 | 可中断 | 支持停止信号 | 长休眠可被中断 |
+| 请求闸 | 401 / 403 即全部暂停 | `tools/zsxq/pause.py`；所有进程共用 `output/zsxq-paused.json` |
+
+**请求闸（2026-11-30）**: 爬虫和下载器的会话都经过 `ZSXQSession`。发请求前先看有没有暂停，有就不发；收到 401 或 403 立即记下暂停并写一条警告。定时采集、全天下载和接口上的手动操作读到暂停都直接返回，不重试、不把文件记成失败。恢复有三种方式：`.env` 里的 cookie 换了（文件里只存 cookie 的摘要）、`--pause --until` 给的时间到了、或执行 `python -m workflows.reports.fetch --resume`。当天 cookie 失效后各入口的重试叠加，账号被封 7 天，这一条由此而来。
 
 **自定义间隔** (调试用，默认禁止):
 ```python
 crawler.set_custom_intervals(crawl_interval_min=2.0, crawl_interval_max=3.0)
 ```
 
-**风险红线**: 单次历史爬取建议 ≤ 100 页; 单次下载建议 ≤ 20 个文件; Cookie 失效立即停止。**勿擅自调小间隔，避免封号。**
+**风险红线**: 单次历史爬取建议 ≤ 100 页; 单次下载建议 ≤ 20 个文件; Cookie 失效由请求闸自动停止。**勿擅自调小间隔，避免封号。**
 
 ## 5. 数据仓库对接 (SQLite → PG)
 
@@ -223,7 +226,7 @@ text = get_extractor().extract("path/to/report.pdf")
 
 - **调度时点**: 默认每天北京时间 **0 点与 12 点** 各跑一轮 (`config.yaml` → `zsxq_schedule.run_hours`, 可改)
 - 启动补跑: 重启后检查最近一轮的回执, 未完成则补跑一轮
-- **全天下载**: `ZSXQDownloadScheduler` 每隔 `zsxq.download_interval_sec` (默认 180 秒) 下载一篇, 到期的失败重试优先, 其次是最新的待下载文件。它与轮次共用 `report-round.lock`, 轮次运行期间让行; 失败后的等待逐次翻倍 (上限 1 小时), 待下载队列为空时每分钟查看一次
+- **全天下载**: `ZSXQDownloadScheduler` 每隔 `zsxq.download_interval_sec` (默认 300 秒) 下载一篇, 每轮只取一个, 到期的失败重试优先, 其次是最新的待下载文件。它与轮次共用 `report-round.lock`, 轮次运行期间让行; 失败后的等待逐次翻倍 (上限 1 小时), 待下载队列为空时每分钟查看一次
 - 每轮流程: 爬话题 → 收集文件清单 → 把文件已被替换的完成记录标回失败 → 补齐入库。轮次本身不下载, 所有下载由全天下载器完成 (`python -m workflows.reports.fetch --max-fetch N` 手动运行时除外)
 - 幂等: 话题/文件按 ID 查重, PG 同步断点续传, LLM 提取按 analysis_status
 
@@ -236,8 +239,8 @@ text = get_extractor().extract("path/to/report.pdf")
 ### 7.2 手动运行
 
 ```bash
-# Fetch up to ten files.
-.venv/Scripts/python.exe -m workflows.reports.fetch --max-fetch 10
+# Fetch one file per round (the default; --max-fetch N takes more).
+.venv/Scripts/python.exe -m workflows.reports.fetch
 
 # Check today's new files.
 .venv/Scripts/python.exe -m workflows.reports.fetch --check
@@ -273,11 +276,11 @@ schtasks /Create /TN "ZSXQ_2400" /SC DAILY /ST 00:00 /TR "... 同上 ..."
 | 爬 20 条话题 | ~1-2 分钟 | 反检测间隔 |
 | 收集 10 页文件列表 | ~1-3 分钟 | 反检测间隔 |
 | 下载 10 个文件 | ~10-25 分钟 | 每文件 60-120 秒间隔 |
-| 全天下载 | 每天至多约 480 个 | 相邻两次至少间隔 180 秒 |
+| 全天下载 | 每天至多约 288 个 | 相邻两轮至少间隔 300 秒, 每轮一个 |
 | 同步 PG | <1 秒 | 幂等 |
 
 调度现为每日 00:00 与 12:00 各触发一轮抓取与收清单（`workflows/reports/scheduler.py`，可经 config.yaml `zsxq_schedule` 调整），
-下载由全天下载器每隔 180 秒进行一篇。
+下载由全天下载器每隔 300 秒进行一篇（2026-11-30 由 180 秒放宽）。
 
 ## 8. 运行爬虫 (CLI / API)
 

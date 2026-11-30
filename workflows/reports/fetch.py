@@ -14,8 +14,9 @@ from core.observability import observed, task_progress
 logger = get_logger(__name__)
 
 from core.config import get_config
-from tools.zsxq.downloader import FileDownloader
 from core.paths import PathManager
+from tools.zsxq import pause as zsxq_pause
+from tools.zsxq.downloader import FileDownloader
 
 
 def _process_one_report(group_id: str) -> str:
@@ -38,6 +39,8 @@ def download_next(group_id: str) -> dict:
     cookie = get_config().zsxq_cookie
     if not cookie:
         return {"error": "no cookie"}
+    if zsxq_pause.state():
+        return {"paused": True}
     dl = FileDownloader(cookie, str(group_id))
     try:
         stats = dl.download_retry(limit=1)
@@ -63,6 +66,8 @@ def run_once(
     if not cookie:
         logger.error("未配置 ZSXQ_COOKIE")
         return {"error": "no cookie"}
+    if zsxq_pause.state():
+        return {"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "group": group_id, "paused": True}
 
     result = {"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "group": group_id}
 
@@ -167,12 +172,28 @@ def main():
     parser.add_argument(
         "--group", default=None, help="群组ID (默认 .env ZSXQ_GROUP_ID)"
     )
-    parser.add_argument("--max-fetch", type=int, default=10, help="每次下载文件数上限")
+    parser.add_argument("--max-fetch", type=int, default=1, help="本次下载文件数上限, 默认 1 (每轮只取一个)")
     parser.add_argument("--pages", type=int, default=10, help="收集文件列表页数")
     parser.add_argument(
         "--check", action="store_true", help="仅检查当天新增文件, 不下载"
     )
+    parser.add_argument(
+        "--pause", action="store_true",
+        help="暂停全部星球请求: 定时采集、全天下载和手动操作都不再访问, 直到 cookie 更新、--until 到期或 --resume",
+    )
+    parser.add_argument("--until", default=None, help="--pause 的到期时间(北京时间), 如 2026-12-07T08:00")
+    parser.add_argument("--resume", action="store_true", help="解除暂停")
     args = parser.parse_args()
+
+    if args.pause or args.resume:
+        if args.resume:
+            zsxq_pause.resume()
+            print("已恢复星球请求")
+        else:
+            record = zsxq_pause.pause("手动暂停", args.until)
+            print(f"已暂停星球请求, 自 {record['since']}"
+                  + (f" 至 {record['until']}" if record.get("until") else ", 直到 cookie 更新或 --resume"))
+        return
 
     group_id = args.group or get_config().zsxq_group_id
     if not group_id:

@@ -27,6 +27,7 @@ from core.logger import get_logger
 from tools.zsxq.crawler import ZSXQCrawler
 from tools.zsxq.downloader import FileDownloader
 from tools.zsxq import accounts
+from tools.zsxq import pause as zsxq_pause
 from tools.finance import report_catalog
 from tools.monitoring import background_snapshot
 from core.observability import observed
@@ -34,6 +35,13 @@ from core.observability import observed
 logger = get_logger(__name__)
 
 router = APIRouter(tags=["router"])
+
+
+def zsxq_open():
+    """Manual crawls and downloads wait with the scheduled ones while the group refuses the account."""
+    held = zsxq_pause.state()
+    if held:
+        raise HTTPException(status_code=423, detail=f"星球请求已暂停: {held.get('reason')}。更新 cookie、到期或 --resume 后恢复")
 
 
 def get_crawler(group_id: str) -> ZSXQCrawler:
@@ -74,7 +82,7 @@ def crawl_status():
     return {"tasks": {row["id"]: row for row in rows}, "count": len(rows)}
 
 
-@router.post("/crawl/latest", tags=["zsxq"], dependencies=[Depends(require_admin)])
+@router.post("/crawl/latest", tags=["zsxq"], dependencies=[Depends(require_admin), Depends(zsxq_open)])
 async def crawl_latest(request: CrawlRequest, background_tasks: BackgroundTasks):
     """Crawl the latest topics"""
 
@@ -87,7 +95,7 @@ async def crawl_latest(request: CrawlRequest, background_tasks: BackgroundTasks)
     return {"status": "started", "message": "开始爬取最新话题"}
 
 
-@router.post("/crawl/historical", tags=["zsxq"], dependencies=[Depends(require_admin)])
+@router.post("/crawl/historical", tags=["zsxq"], dependencies=[Depends(require_admin), Depends(zsxq_open)])
 async def crawl_historical(request: CrawlRequest, background_tasks: BackgroundTasks):
     """Crawl historical data"""
 
@@ -100,7 +108,7 @@ async def crawl_historical(request: CrawlRequest, background_tasks: BackgroundTa
     return {"status": "started", "message": f"开始爬取{request.pages}页历史数据"}
 
 
-@router.post("/crawl/incremental", tags=["zsxq"], dependencies=[Depends(require_admin)])
+@router.post("/crawl/incremental", tags=["zsxq"], dependencies=[Depends(require_admin), Depends(zsxq_open)])
 async def crawl_incremental(request: CrawlRequest, background_tasks: BackgroundTasks):
     """Incremental crawl"""
 
@@ -114,7 +122,7 @@ async def crawl_incremental(request: CrawlRequest, background_tasks: BackgroundT
 
 
 # ---------- File download ----------
-@router.post("/files/collect", tags=["zsxq"], dependencies=[Depends(require_admin)])
+@router.post("/files/collect", tags=["zsxq"], dependencies=[Depends(require_admin), Depends(zsxq_open)])
 async def collect_files(
     request: FileDownloadRequest, background_tasks: BackgroundTasks
 ):
@@ -130,7 +138,7 @@ async def collect_files(
     return {"status": "started", "message": "开始收集文件列表"}
 
 
-@router.post("/files/download", tags=["zsxq"], dependencies=[Depends(require_admin)])
+@router.post("/files/download", tags=["zsxq"], dependencies=[Depends(require_admin), Depends(zsxq_open)])
 async def download_files(
     request: FileDownloadRequest, background_tasks: BackgroundTasks
 ):
@@ -147,7 +155,7 @@ async def download_files(
 
 
 @router.post(
-    "/files/download-topic-files", tags=["zsxq"], dependencies=[Depends(require_admin)]
+    "/files/download-topic-files", tags=["zsxq"], dependencies=[Depends(require_admin), Depends(zsxq_open)]
 )
 async def download_topic_files(
     request: FileDownloadRequest, background_tasks: BackgroundTasks

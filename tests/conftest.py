@@ -1,4 +1,4 @@
-"""Keep test observations out of the running application's task history."""
+"""Keep test observations and the zsxq pause out of the running application's state."""
 
 import ast
 import importlib
@@ -15,6 +15,15 @@ def isolate_task_observations(tmp_path, monkeypatch):
     monkeypatch.setattr(
         observability, "get_config", lambda: SimpleNamespace(root_dir=tmp_path)
     )
+
+
+@pytest.fixture(autouse=True)
+def isolate_zsxq_pause(tmp_path, monkeypatch):
+    """The pause of the group's API is a file under output/: one recorded by the
+    running service must not silence a test, and a test must not silence the service."""
+    from tools.zsxq import pause
+
+    monkeypatch.setattr(pause, "_file", lambda: tmp_path / "zsxq-paused.json")
 
 
 def lifespan_scheduler_factories():

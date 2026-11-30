@@ -10,6 +10,7 @@ from core.logger import get_logger
 from core.observability import observed, task_progress
 from core.offpeak import is_offpeak, local_time
 from core.offpeak_queue import enqueue, queue_root
+from tools.zsxq import pause as zsxq_pause
 from workflows.reports.offpeak_jobs import process_pending
 from workflows.runtime.scheduled_task import ScheduledTask
 
@@ -62,6 +63,8 @@ class ZSXQScheduleScheduler(ScheduledTask):
             if not force and state.get("slot") == slot.isoformat():
                 if not state.get("retry_at") or local_time().isoformat() < state["retry_at"]:
                     return {"status": "waiting"}
+            if zsxq_pause.state():             # the round waits with the downloads; nothing is asked
+                return {"status": "paused"}
             try:
                 result = self._run_round(slot.hour)
             except Exception as exc:
@@ -94,7 +97,7 @@ class ZSXQDownloadScheduler(ScheduledTask):
 
     def __init__(self):
         super().__init__("知识星球研报下载")
-        self.interval = int(get_config().get("zsxq.download_interval_sec", 180))
+        self.interval = int(get_config().get("zsxq.download_interval_sec", 300))
         self.last_result = None
 
     @property

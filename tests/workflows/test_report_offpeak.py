@@ -37,6 +37,27 @@ def test_noon_restart_catches_up_crawl_once_and_never_starts_models(monkeypatch,
     scheduler.OffPeakScheduler()._tick(now)
 
 
+def test_a_pause_of_the_group_api_holds_the_round_and_the_downloader(monkeypatch, tmp_path):
+    from tools.zsxq import pause
+
+    monkeypatch.setattr(scheduler, "queue_root", lambda: tmp_path)
+    monkeypatch.setattr(pause, "get_config", lambda: Mock(zsxq_cookie="cookie"))
+    monkeypatch.setattr(fetch, "get_config", lambda: Mock(zsxq_cookie="cookie"))
+    run, download = Mock(return_value={}), Mock()
+    monkeypatch.setattr(scheduler.ZSXQScheduleScheduler, "_run_round", run)
+    monkeypatch.setattr(fetch, "FileDownloader", download)
+    pause.pause("HTTP 401 GET /v2/groups/1/files")
+    slot = scheduler.latest_slot(offpeak.local_time(), [0, 12])
+    assert scheduler.ZSXQScheduleScheduler()._run_due(slot) == {"status": "paused"}
+    assert fetch.download_next("1") == {"paused": True} and fetch.run_once("1")["paused"] is True
+    run.assert_not_called()
+    download.assert_not_called()
+    assert not (tmp_path / "report-round.json").exists()       # the round is left to run once the pause ends
+    pause.resume()
+    scheduler.ZSXQScheduleScheduler()._run_due(slot)
+    run.assert_called_once_with(slot.hour)
+
+
 def test_download_callback_syncs_and_deduplicates(monkeypatch):
     merge = Mock()
     sync = Mock()
@@ -230,7 +251,7 @@ def test_all_day_downloader_spaces_attempts_and_backs_off_after_failures(monkeyp
 
     monkeypatch.setattr(service, "_wait", wait)
     asyncio.run(service._loop())
-    assert [round(seconds) for seconds in waits] == [360, 720, 180, 60]
+    assert [round(seconds) for seconds in waits] == [600, 1200, 300, 60]
 
 
 def test_offpeak_report_is_parsed_before_it_is_analyzed(monkeypatch):
