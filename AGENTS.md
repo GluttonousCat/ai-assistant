@@ -158,13 +158,14 @@ vision=qwen3.8-omni-flash。**思考开关由 `llm.enable_thinking` 全局控制
 1. **加表/加列**：DDL 写进 `storage/schema/` 对应领域模块或模块内 ensure 函数；用 `ADD COLUMN IF NOT EXISTS`；
    独立连接执行，绝不放在业务事务里
 2. **加 API**：想清楚挂在哪个 router；除登录/注册外自动被鉴权中间件覆盖；管理类加
-   `require_admin`；重逻辑 `asyncio.to_thread`
+   `require_admin`；重逻辑 `asyncio.to_thread`。中间件只拦 `/api*`（与 WebSocket 升级），
+   挂在根路径的路由不在其内，要自带鉴权依赖
 3. **加 LLM 调用**：用 `harness/llm.py` 工厂（purpose 路由），思考/max_tokens 由 client
    统一注入（业务层不传）；JSON 输出的 prompt 用 `{{}}` 转义；解析用宽容提取（剥 ```json 块）；
    面向用户的输出在 prompt 里显式要求中文
 4. **加前端页**：`web/src/` 下新组件 + `Platform.jsx` NAV 注册（注意 adminOnly/superOnly）；
    改完必须 `npm run build`（后端托管 dist，不构建不生效）
-5. **验证**：默认 `python -m pytest` 为离线回归；真实DB用例显式 `python -m pytest -m integration`，禁止通过按函数名排除隐藏依赖。改研报链路后跑 `python -m tools.finance.report_meta_analysis` 单篇验证；
+5. **验证**：默认 `python -m pytest` 为离线回归；真实DB用例显式 `python -m pytest -m integration`，禁止通过按函数名排除隐藏依赖。改研报链路后跑 `python -m workflows.reports.reanalyze --report-id <id>` 单篇预览（加 `--apply` 才提交闲时任务）；
    改 beta_alpha 跑 `pytest tests/skills/beta_alpha`
    （改链模板另跑 `python -m skills.beta_alpha.analysis.chain_analysis <chain_id>`）；
    改完 git commit（消息带日期与模块）

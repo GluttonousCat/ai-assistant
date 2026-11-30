@@ -113,7 +113,7 @@ def test_manifests_consistent():
     openai_manifest = REGISTRY.openai_manifest()
     assert len(mcp_manifest) == len(REGISTRY.specs())
     assert len(openai_manifest) == len(REGISTRY.specs())
-    # Read-only filter: 29 read-only (3 write tools excluded)
+    # Read-only filter: 30 read-only (3 write tools excluded)
     assert len(REGISTRY.openai_manifest(include_write=False)) == 30
     for entry in mcp_manifest:
         assert set(entry) == {"name", "description", "inputSchema"}

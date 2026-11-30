@@ -22,7 +22,7 @@ SQL由仓储持有，经`tools/finance/data.py`等具体数据能力访问；Alp
 harness/mcp/
   spec.py       ToolSpec 规范 (一个工具长什么样, 见下节)
   registry.py   注册表: @REGISTRY.tool 装饰器 / call 统一入口 / 双协议导出
-  tools/        32 个工具实现 (30 只读 + forge_chain/fetch_annual_report/write_article 3 写类), 按 5 域分组
+  tools/        33 个工具实现 (30 只读 + forge_chain/fetch_annual_report/write_article 3 写类), 按 5 域分组
     _common.py        公共助手 (股票解析/DataFrame 序列化/日K加载)
     entity.py         8 个: 实体与知识
     financial.py      8 个: 财务与行情
@@ -35,7 +35,7 @@ harness/mcp/
 ../../workflows/diagnostics/smoke_mcp_tools.py      全量冒烟 (fast/heavy 两档)
 ```
 
-## 二、工具清单 (30 只读 + 3 写类 = 32)
+## 二、工具清单 (30 只读 + 3 写类 = 33)
 
 | # | 域 | 工具 | 能力 | 底座 (既有代码) | 只读 |
 |---|----|------|------|----------------|------|
@@ -60,7 +60,7 @@ harness/mcp/
 | 15 | risk | `detect_financial_risk` | 8 规则财务排雷 (毛利率连降/背离/商誉/杠杆…) | **全新** (fina_indicator+三表) | ✓ |
 | 16 | risk | `verify_forecasts` | 券商预测兑现校验 (历史预测 vs 实际, 命中率/偏向) | **全新** (report_forecast+income) | ✓ |
 
-> 注: 上表仅列代表性工具 (非全部 32 个), 完整清单见 `tools/` 各域实现与 REGISTRY 注册表。
+> 注: 上表仅列代表性工具 (非全部 33 个), 完整清单见 `tools/` 各域实现与 REGISTRY 注册表。
 
 ## 三、ToolSpec 设计格式 (审核重点)
 
@@ -117,7 +117,7 @@ def valuation_percentile(stock: str, years: int = 3) -> dict: ...
 from harness.mcp.bridge import openai_tools, run_tool_call, system_prompt_hint
 from harness.llm import get_agent_llm
 
-tools = openai_tools()          # 只读 29 个; openai_tools(include_write=True) 全量 32
+tools = openai_tools()          # 只读 30 个; openai_tools(include_write=True) 全量 33
 # … LLMClient 发起 tool_choice="auto" 的对话 (需在 client 层补 tools 参数透传) …
 env = run_tool_call(tc.name, tc.arguments_json)   # -> 统一信封
 ```

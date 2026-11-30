@@ -8,9 +8,9 @@ Seed-chain forging (forge) — building chains via two channels:
    then writes to disk; --check prints a hit-rate report
 
 CLI usage:
-    python -m agent.beta_alpha.forge "苹果代工产业链"            # generate and save
-    python -m agent.beta_alpha.forge "磷化工" --no-save          # draft only
-    python -m agent.beta_alpha.forge --check ai_compute          # validate an existing chain
+    python -m skills.beta_alpha.forge "苹果代工产业链"            # generate and save
+    python -m skills.beta_alpha.forge "磷化工" --no-save          # draft only
+    python -m skills.beta_alpha.forge --check ai_compute          # validate an existing chain
 """
 from __future__ import annotations
 
@@ -258,7 +258,7 @@ def forge_chain(theme: str, llm=None,
 def chain_to_yaml(chain: Dict) -> str:
     body = yaml.safe_dump(chain, allow_unicode=True, sort_keys=False, width=100)
     return (f"# source: forge 保存于 {date.today().isoformat()}\n"
-            f"# 命中率复查: python -m agent.beta_alpha.forge --check {chain.get('chain_id')}\n"
+            f"# 命中率复查: python -m skills.beta_alpha.forge --check {chain.get('chain_id')}\n"
             + body)
 
 
@@ -334,7 +334,7 @@ def main() -> None:
     if not args.no_save:
         ok, errors, path = save_chain_yaml(chain_to_yaml(res["chain"]), source="llm")
         print("\n已保存:" if ok else "\n保存失败:", path if ok else errors)
-        print(f"预览: python -m agent.beta_alpha.analysis.chain_analysis {res['chain']['chain_id']}")
+        print(f"预览: python -m skills.beta_alpha.analysis.chain_analysis {res['chain']['chain_id']}")
 
 
 def _load_chain_file(chain_id: str) -> Optional[Dict]:

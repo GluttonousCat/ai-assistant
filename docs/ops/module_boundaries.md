@@ -201,6 +201,11 @@ pytest与ruff缓存移到output目录；用户原有未跟踪资料目录保留�
 - `jobs/check_boundaries.py` + 自动测试阻止新增跨层导入；现存50个历史导入逐项登记（具体边及次数以JSON为准），不是已消除全部债务。前端按功能目录迁移及其余研报仓储迁移仍待实施。
 - 新增 `query_intraday` 只读工具，全部工具33个，其中30个只读；分钟请求绕过日线快车道。
 
+2026-11-30 分层棘轮收口：`docs/ops/dependency_baseline.json` 清空（最后一项 `tools/cninfo/repair.py -> harness.llm` 已消除），
+条目不再出现时检查同样失败；检查器（`workflows/diagnostics/check_boundaries.py`，`jobs/check_boundaries.py` 转发）另规定
+SQL 只在 storage 层执行——其它层不得调用 `execute`/`fetch_*`，tools/market 同步器、stock_kb、schema_info、zsxq 下载器与
+workflows/reports 里的 SQL 已下沉到仓储。
+
 2026-11-19 清理了无引用的 Vite 模板资源。正式站点图标随前端构建发布，聊天和监控源文件归入对应功能目录。
 完整数据入库验收见 [数据源记录](data_sources.md)。
 

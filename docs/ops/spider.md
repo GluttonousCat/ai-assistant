@@ -5,6 +5,9 @@
 > 更新时间: 2026-11-25
 > 关联文档: `PRD.md`, `data_process.md` (数据层)
 
+> **历史文档**（2026-11-30 核对）：反检测与抓取协议部分仍有效；调度时刻、运行入口与命令以
+> [AGENTS.md](../../AGENTS.md) 第 3 节和代码为准，本文与之冲突处已顺手改正。
+
 ---
 
 ## 目录
@@ -273,16 +276,19 @@ schtasks /Create /TN "ZSXQ_2400" /SC DAILY /ST 00:00 /TR "... 同上 ..."
 | 全天下载 | 每天至多约 480 个 | 相邻两次至少间隔 180 秒 |
 | 同步 PG | <1 秒 | 幂等 |
 
-**单次运行总耗时约 15-30 分钟**（具体取决于下载文件数），调度器默认每天 07:00 / 23:00 各跑一轮（可经 config.yaml `zsxq_schedule.run_hours` 覆盖）。
+调度现为每日 00:00 与 12:00 各触发一轮抓取与收清单（`workflows/reports/scheduler.py`，可经 config.yaml `zsxq_schedule` 调整），
+下载由全天下载器每隔 180 秒进行一篇。
 
 ## 8. 运行爬虫 (CLI / API)
 
-### 方式一: CLI (交互)
+### 方式一: CLI (单轮)
 
 ```bash
-.venv/Scripts/python.exe -m cli.interactive
-# 菜单: 1最新 2历史 3增量 4智能更新 5收集文件列表 6下载文件 7统计 8账号
+.venv/Scripts/python.exe -m workflows.reports.fetch            # 收清单并下载 (默认至多 10 个文件)
+.venv/Scripts/python.exe -m workflows.reports.fetch --check    # 只看当天新增文件
 ```
+
+（旧的交互式菜单 `cli.interactive` 已移除。）
 
 ### 方式二: API (后台任务)
 

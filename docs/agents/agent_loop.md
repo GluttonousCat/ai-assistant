@@ -9,7 +9,7 @@
 
 ```
 旧 (意图路由+固定管道):                新 (LLM 自主决策+工具循环):
-  意图分类器 (7 格子)                    LLM 看全部 29 个只读工具
+  意图分类器 (7 格子)                    LLM 看全部 30 个只读工具
   → 命中即锁死单条管道                   → 自己决定调什么、调几次
   → 复合问题答不了                       → 组合查询/交叉验证/自由问答
   → 每加能力改 3 处路由                  → 加能力=注册一个工具
@@ -30,7 +30,7 @@ AgentChat.jsx (session_id 每页生成一次, 全程携带)
             ├─ 同轮多调用并行执行 (gather)
             └─ 执行层白名单: 只跑本次 manifest 列出的工具
     → harness/session (内存会话历史+股票槽位, 30min TTL)
-    → harness.mcp.bridge.openai_tools() (只读 29 工具) / harness.mcp REGISTRY.call
+    → harness.mcp.bridge.openai_tools() (只读 30 工具) / harness.mcp REGISTRY.call
 ```
 
 **域子Agent 设计要点**（`harness/subagent.py`）：
@@ -84,7 +84,7 @@ AgentChat.jsx (session_id 每页生成一次, 全程携带)
 |------|------|
 | 随意问（BI+延伸+相关问题） | LLM 自主路由；平台数据必须走工具（反幻觉纪律写进 system prompt）；通用常识直接答并声明"非平台数据" |
 | 追问质疑（"环比竟然下降了，数据对吗"） | ① 会话历史注入（工具摘要含股票/指标）；② system prompt 内置**累计口径知识**：相邻报告期相减才是单季，Q2单季=中报−Q1…；③ 质疑类必须**重新取数核验**，禁止凭上轮记忆辩解 |
-| 只读安全（一半以上是查询） | 只暴露 read_only=True 的 29 个工具；SQL 工具内已有 sql_guard；MCP 服务默认只读模式 |
+| 只读安全（一半以上是查询） | 只暴露 read_only=True 的 30 个工具；SQL 工具内已有 sql_guard；MCP 服务默认只读模式 |
 | 沙盒 | 每工具超时（默认 120s，重扫描 900s）；决策轮数 ≤8；同参数重复调用 ≤3 次；工具结果注入 LLM 截断 4000 字符；底座行数上限 |
 | MCP server 复用 | 同一份 ToolSpec 双导出：OpenAI function-calling（内部循环）+ MCP stdio（外部宿主），能力永不分叉 |
 | **工具选择优化（2026-09-08）** | ① 股票类工具自解析（直接收股票名），`resolve_stock` 降级为身份查询/多实体/歧义场景，系统提示词明令"不要当前置步骤"——省一次 LLM 决策轮；② 重叠工具家族补交叉引用（get_forecasts/verify_forecasts/analyze_alpha、search_reports/read_report/extract_document）。**注意工具数量对选择的影响与 MCP server 拆分无关**（宿主拍平清单）；若真实误路由持续，下一步为域分组 sub-agent（REGISTRY 按 domain 过滤 manifest 即可，无需拆 server） |
@@ -160,3 +160,9 @@ AgentChat.jsx (session_id 每页生成一次, 全程携带)
 新增query_intraday：原生60F、默认2026年、不复权，查询PG、单位股/元；分钟问题必须绕开日线快车道。
 HTTP入口改为api/agent_api.py，api/finance.py仅保留兼容聚合。工具总数33（30只读）。
 现有存储跨层访问按dependency_baseline登记，新增代码由workflows.diagnostics.check_boundaries及测试阻止增加。
+
+### 2026-11-30 分层棘轮收口
+
+dependency_baseline 清空（最后一项 tools/cninfo/repair.py → harness.llm 已消除）；基线条目不再出现时检查同样失败。
+检查器另立一条：SQL 只在 storage 层执行，其它层不得调用 execute/fetch_* 这类方法（tools/market 同步器、
+stock_kb、schema_info、zsxq 下载器与 workflows/reports 的 SQL 已下沉到仓储）。

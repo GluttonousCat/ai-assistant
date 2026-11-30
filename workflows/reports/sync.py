@@ -77,7 +77,7 @@ class ZSXQ2PGSync:
         """
         if not os.path.exists(self.db_path) and self.files_db is None:
             logger.error(f"话题库/文件库均不存在: {self.db_path}")
-            print("   请先运行爬虫: python -m cli.interactive 或 API /crawl/*")
+            print("   请先运行爬虫: python -m workflows.reports.fetch 或 API /crawl/*")
             return []
 
         # Tables and incremental columns: dedicated DDL connection, checked once per process
@@ -245,7 +245,7 @@ def main():
     topics_db = pm.get_topics_db_path(str(group_id))
     files_db = pm.get_files_db_path(str(group_id))
     if not os.path.exists(topics_db) and not os.path.exists(files_db):
-        logger.error("话题库/文件库均不存在, 请先爬取 (python -m cli.interactive)")
+        logger.error("话题库/文件库均不存在, 请先爬取 (python -m workflows.reports.fetch)")
         sys.exit(1)
 
     sync = ZSXQ2PGSync(group_id, args.limit)

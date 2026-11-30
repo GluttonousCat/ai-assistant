@@ -7,7 +7,7 @@ All quant work lives in beta_alpha/analysis/chain_analysis (no LLM dependency);
 this layer only orchestrates and phrases.
 
 CLI verification:
-    python -m agent.beta_alpha.skills.beta AI算力产业链
+    python -m skills.beta_alpha.skills.beta AI算力产业链
 """
 
 from __future__ import annotations

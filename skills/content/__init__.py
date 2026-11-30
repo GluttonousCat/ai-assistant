@@ -9,7 +9,7 @@ content/ — content asset pipeline: data/reports -> profile -> WeChat article /
                (LLM config injected via environment variables)
 - prompts.py   prompts (data discipline: no fabricated numbers; copyright
                discipline: views paraphrased with the institution credited)
-- cli.py       python -m agent.content profile|article|ppt
+- cli.py       python -m skills.content profile|article|ppt
 
 Output directories: output/articles/ (WeChat markdown), output/ppt/ (task book + pptx)
 """
