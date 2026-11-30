@@ -2,7 +2,7 @@
 
 > 本文件是给 AI Agent（及新成员）的**项目第一入口**。读完本文件即可建立全局认知，
 > 再按需深入 `docs/` 对应模块文档。人类同事请从 [docs/README.md](docs/README.md) 进。
-> 更新：2026-11-29
+> 更新：2026-11-30
 
 **所有 Agent 开始本仓库的研发、重构、测试或代码审核前，必须先阅读并遵循[项目研发与审核准则](.agents/skills/alpha-finance-engineering/SKILL.md)。** 从子目录开始工作或当前工具没有自动加载 skill 时，也请直接打开该文件。再按本次改动查阅下方对应的业务文档。
 
@@ -31,7 +31,7 @@ core/        基础设施 (引擎与各层共用的地基, 不含业务):
 skills/      领域技能 (每技能一目录, 专业知识放 prompt):
              quant(正式60F双形态、30F量价、市场情绪与532/442分批；个人工作台保留自定义条件树、模板和冻结回测；见 docs/agents/quant_release.md 与 quant_backtesting.md) /
              trend(release_screen 正式筛选展示；episodes 连续入选合轮；chart_history 五年日K；tracking 交易日跟踪；盘中观察、盘后候选、模拟成交分别标注；见 docs/frontend/stock_dashboard.md) /
-             fin_query(Text-to-SQL) / report(skill无SQL编排/normalization纯规范化/parse版面解析/ocr后台队列/analysis短事务及提交后续接) / scanned_report(OCR) /
+             fin_query(Text-to-SQL) / report(skill无SQL编排/normalization纯规范化/parse版面解析/structure结构化v1.0/ocr后台队列/analysis短事务及提交后续接) / scanned_report(OCR) /
              beta_alpha(产业链Beta+个股Alpha: chains种子链/analysis；回归在tests/skills/beta_alpha) /
              content(内容资产管线: 画像/公众号文章/PPT/年报解读) /
              research(研究生产线: 证据→十章草稿→成稿, 任务分派见 docs/research/tasks/)
@@ -93,12 +93,14 @@ DB 实时角色校验）、`storage/pg.py`（PgClient 是上下文管理器，�
   (offpeak_processing.workers 个任务并行, 默认 10；后台模型调用的限流/连接/服务端错误在窗口内退避重试)
   → 约九成 PDF 是图片型：分析前先做版面解析(DocLayout-YOLO Universal 按页分块排序; 文本层出字, 视觉模型只读没有文本层的块;
     块存 fin.report_parse, 正文带页标记写回 content_text); 未装版面模型时文字型读文本层、图片型整页视觉 OCR
-  → 译文与产业链提取在结果提交后排队
+  → 译文、产业链提取与结构化在结果提交后排队；结构化(v1.0)读出评级、目标价、财务预测表、预测调整、观点、催化与风险,
+    模型只判断行的含义, 每个数回到单元格、每条引用回到块原文核对, 核不上即丢弃, 结果存 fin.report_doc 与 fin.report_fact
   → 22 点与零点另有定量清积压；08 点起暂停新的后台模型请求，余项下个窗口继续
 研报中心有正文的单篇「AI 分析」和在线问答可实时处理；批量升级与年报模型修复走闲时队列。
 ```
 关键表：`fin.report_meta`（file_name 原名/title 清洗后/org/target/industry/region/market）、
-`fin.report_forecast`（盈利预测）、`fin.report_parse`（版面解析结果，按页按块）。
+`fin.report_forecast`（盈利预测）、`fin.report_parse`（版面解析结果，按页按块）、
+`fin.report_doc`（结构化文档，一篇一份，数字事实另摊平到 `fin.report_fact`）。
 market 词表单一定义在 `tools/finance/report_vocab.py`：A股/H股/TW股/日股/韩股/美股/欧洲股/东南亚股/商品/宏观/行业/其他
 （「行业」由深度提取产出，文件名提取阶段把行业综述归入「其他」；旧值「台股」读取时映射为 TW股，存量行不改写）。
 
@@ -182,7 +184,7 @@ vision=qwen3.8-omni-flash。**思考开关由 `llm.enable_thinking` 全局控制
 | 前端问答 | [docs/frontend/chat.md](docs/frontend/chat.md) | SSE 协议/意图路由 |
 | 股票看板与趋势筛票 | [docs/frontend/stock_dashboard.md](docs/frontend/stock_dashboard.md) | 60F/日K趋势回调与阴跌砸坑反弹/独立截止/全池快照/可解释条件；不宣称已验证收益 |
 | 量化策略与回测 | [docs/agents/quant_backtesting.md](docs/agents/quant_backtesting.md) | 注册策略/真实限价/T+1资金组合/2026样本内研究/固定名单偏差与实际已知名单对照 |
-| 研报中心与早报 | [docs/frontend/reports.md](docs/frontend/reports.md) | 研报解析与去重、出处核对、AI 分析弹窗、07:30 观点邮件 |
+| 研报中心与早报 | [docs/frontend/reports.md](docs/frontend/reports.md) | 研报解析与去重、出处核对、AI 分析弹窗、07:30 观点邮件；版面解析与结构化 v1.0（金标评测 `python -m evals.report_structure_eval`） |
 | 运行观测 | [docs/frontend/monitor.md](docs/frontend/monitor.md) | 后台采集阶段/跨进程任务历史/日志筛选脱敏/Agent监控，仅管理员 |
 | 前端框架 | [docs/frontend/framework_theme.md](docs/frontend/framework_theme.md) | 品牌/深黑暗棕主题/桌面入口 |
 | 模型体系 | [docs/agents/llm_models.md](docs/agents/llm_models.md) | 用途路由/两个模型的坑 |
