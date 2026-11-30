@@ -32,20 +32,6 @@ class ReportSkill(BaseSkill):
         "研报分析: 解读知识星球研报 (A股/美股/港股/宏观/大宗商品), "
         "提取标的/评级/盈利预测, 生成综合解读"
     )
-    intent_keywords = [
-        "研报",
-        "报告",
-        "解读",
-        "观点",
-        "评级",
-        "目标价",
-        "盈利预测",
-        "商品",
-        "原油",
-        "黄金",
-        "铜",
-        "宏观",
-    ]
 
     def run(self, context: SkillContext) -> SkillContext:
         params = context.params or {}

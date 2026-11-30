@@ -40,7 +40,6 @@ class BetaSkill(BaseSkill):
         "产业链Beta挖掘: 解析用户趋势话术到种子链模板, 三源映射"
         "(主营构成/申万行业/研报)环节->标的, 计算环节指数超额收益"
     )
-    intent_keywords = ["产业链", "链条", "环节", "beta"]
 
     def __init__(self, llm: Optional[Any] = None):
         self.llm = llm or get_agent_llm()

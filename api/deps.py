@@ -14,10 +14,9 @@ Depends; these dependencies are for endpoints that need user identity/role.
 
 from __future__ import annotations
 
-from asyncio import to_thread
 from typing import Optional, Protocol
 
-from fastapi import Depends, HTTPException, Request, WebSocket
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from core.security import TokenPayload, decode_token
@@ -37,15 +36,6 @@ def get_operations(request: Request) -> Operations:
     if operations is None:
         raise HTTPException(503, "后台服务尚未初始化")
     return operations
-
-
-def _extract_token(authorization: Optional[str]) -> Optional[str]:
-    if not authorization:
-        return None
-    parts = authorization.split(None, 1)
-    if len(parts) == 2 and parts[0].lower() == "bearer":
-        return parts[1]
-    return None
 
 
 def resolve_session(token: str) -> Optional[TokenPayload]:
@@ -81,13 +71,3 @@ def require_admin(current: TokenPayload = Depends(get_current_user)) -> TokenPay
     if current.role != "admin":
         raise HTTPException(status_code=403, detail="需要管理员权限")
     return current
-
-
-async def ws_auth(websocket: WebSocket) -> Optional[TokenPayload]:
-    """WebSocket auth: prefer the Authorization header, then the ?token= query parameter"""
-    token = _extract_token(websocket.headers.get("authorization"))
-    if not token:
-        token = websocket.query_params.get("token")
-    if not token:
-        return None
-    return await to_thread(resolve_session, token)

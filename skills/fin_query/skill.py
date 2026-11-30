@@ -33,10 +33,6 @@ METRIC_ALIAS = {label: metric["field"] for label, metric in METRIC_ALIAS_FULL.it
 class FinQuerySkill(BaseSkill):
     name = "fin_query"
     description = "自然语言查询财务与行情数据 (Text-to-SQL)"
-    intent_keywords = [
-        "查询", "查一下", "多少", "营收", "净利润", "roe", "毛利率",
-        "排名", "筛选", "大于", "小于", "同比",
-    ]
 
     def __init__(self):
         self.config = get_config()

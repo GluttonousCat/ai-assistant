@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from api.agent_api import fin_router as agent_router, agent_stream_endpoint
 from api.chains_api import (fin_router as chains_router, list_chains, get_chain_analysis,
                             forge_chain_stream_endpoint, save_chain_endpoint)
-from api.schema_api import fin_router as schema_router, get_schema, finance_detect
+from api.schema_api import fin_router as schema_router, get_schema
 from api.events import sse as _sse
 
 fin_router = APIRouter()

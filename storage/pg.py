@@ -285,16 +285,6 @@ class PgClient:
         psycopg2.extras.execute_batch(self.cur, sql, seq_of_params)
         return self.cur.rowcount
 
-    def create_schema(self, schema: str) -> None:
-        """Create a schema (if not exists)"""
-        self.cur.execute(
-            f'CREATE SCHEMA IF NOT EXISTS "{schema}"'
-        )
-
-    def ensure_table(self, sql: str) -> None:
-        """Run table-creation DDL (IF NOT EXISTS)"""
-        self.cur.execute(sql)
-
     # ---------- queries ----------
     def fetch_all(self, sql: str, params: Optional[Sequence] = None,
                   as_dict: bool = True) -> List[Dict[str, Any]]:
@@ -421,8 +411,3 @@ def _normalize_row(row: Tuple) -> Tuple:
             v = None
         out.append(v)
     return tuple(out)
-
-
-# Convenience function
-def get_pg(cfg: Optional[Dict[str, Any]] = None) -> PgClient:
-    return PgClient(cfg)

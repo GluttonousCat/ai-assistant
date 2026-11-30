@@ -1,10 +1,9 @@
 # -*- encoding: utf-8 -*-
-from storage.pg import PgPool, PgClient, get_pg
+from storage.pg import PgPool, PgClient
 
 __all__ = [
     "PgPool",
     "PgClient",
-    "get_pg",
 ]
 
 _MILVUS_EXPORTS = {"get_milvus", "close_milvus", "milvus_ready"}

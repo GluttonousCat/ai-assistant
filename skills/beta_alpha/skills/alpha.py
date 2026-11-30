@@ -57,7 +57,6 @@ class AlphaSkill(BaseSkill):
         "个股预期差分析: 券商盈利预测分歧度/调整方向、财务边际动量、"
         "估值分位、研报观点四象限综合解读"
     )
-    intent_keywords = ["预期差", "分歧", "拐点", "alpha"]
 
     def __init__(self, llm: Optional[Any] = None):
         self.llm = llm or get_agent_llm()

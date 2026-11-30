@@ -3,7 +3,7 @@
 > 状态：**设计定稿待实现**（2026-10-11 与用户对齐收敛；实现后补验证记录）。
 > 上游数据链路见 [AGENTS.md](../../AGENTS.md) §3 与
 > [profile_extraction_handoff.md](profile_extraction_handoff.md)；
-> 研报侧既有向量库先例见 `skills/report/collection.py`（report_chunks）。
+> 研报侧既有向量库先例见 `tools/finance/vector_collections.py`（report_chunks）。
 
 ## 一、系统设计
 

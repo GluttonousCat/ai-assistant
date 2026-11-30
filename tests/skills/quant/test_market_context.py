@@ -6,7 +6,6 @@ import pandas as pd
 from skills.quant.market_context import MarketPolicy, index_context, attach_market
 from skills.quant.prepare import MarketSeries
 from skills.quant.tranche_prepare import confirm_signal_close
-from skills.quant.signal_priority import attach_priority, prioritize
 from skills.quant.report import with_benchmarks
 import pytest
 from skills.quant.tranche_engine import simulate
@@ -154,34 +153,6 @@ def test_close_retention_uses_native_trigger_timestamp_and_adjusted_units():
     )
     assert [s["close_held"] for s in changed.signals] == [False, True]
     assert all("close_held" not in s for s in stock.signals)
-
-
-def test_signal_priority_is_causal_and_does_not_mutate_original_scores():
-    values = 100 + np.sin(np.arange(240) / 8) + np.arange(240) / 30
-    raw = candles(values)
-    stock, _ = fixture(values[3::4])
-    with_market(stock)
-    for i in range(20, len(stock.times)):
-        stock.signals.append(
-            {**stock.signals[0], "i": i, "stop": values[4 * i + 3] - 1}
-        )
-    returns = raw.set_index("bar_end").close.pct_change(20, fill_method=None)
-    full = attach_priority(raw, stock, returns)
-    n = 40
-    short = replace(
-        stock,
-        times=stock.times[:n],
-        data={k: v[:n] for k, v in stock.data.items()},
-        signals=[s for s in stock.signals if s["i"] < n],
-    )
-    prefix = attach_priority(raw.iloc[: n * 4], short, returns.iloc[: n * 4])
-    for key in ["priority_relative", "priority_extension", "priority_slope"]:
-        np.testing.assert_allclose(prefix.data[key], full.data[key][:n], equal_nan=True)
-    for style in ("support", "relative", "blended"):
-        a = prioritize(full, style, 2.5)
-        b = prioritize(prefix, style, 2.5)
-        assert [s for s in a.signals if s["i"] < n] == b.signals
-    assert all(s["score"] == 90 and "original_score" not in s for s in stock.signals)
 
 
 def test_benchmarks_align_by_date_without_mutating_portfolio_results():

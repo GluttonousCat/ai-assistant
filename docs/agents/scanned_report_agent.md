@@ -58,7 +58,7 @@ ctx = ScannedReportSkill()(SkillContext(
 print(ctx.result["summary"])                  # 专业解读
 ```
 
-已注册 `SkillRegistry`（name=`scanned_report`），意图词：扫描件/扫描研报/图片PDF。
+由调用方直接实例化 `ScannedReportSkill()`（name=`scanned_report`），没有注册表或关键词路由；平台入口是研报链路的 OCR 队列。
 
 ## 三、验证记录（2026-08-30）
 

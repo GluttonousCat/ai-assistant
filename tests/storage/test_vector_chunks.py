@@ -74,13 +74,3 @@ def test_cleanup_remains_best_effort_and_uses_the_requested_collection(monkeypat
     collection = repo.ChunkCollection("derived", lambda n: n)
     assert collection.delete("report_id == 7") == 0
     delete.assert_called_once_with("derived", "report_id == 7")
-
-
-def test_old_collection_exports_share_the_canonical_operations():
-    from skills.report import collection as report
-    from skills.content import collection as annual
-    from tools.finance import vector_collections as tools
-
-    assert report.ensure_report_chunks is tools.ensure_report_chunks
-    assert annual.delete_annual_chunks is tools.delete_annual_chunks
-    assert callable(report._ensure_created.cache_clear)

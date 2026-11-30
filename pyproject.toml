@@ -35,9 +35,6 @@ dependencies = [
 
     # LLM / Agent
     "openai>=1.0.0",
-    "langgraph>=0.2.0",
-    "langchain-core>=0.3.0",
-    "langchain-openai>=0.1.0",
     "fastmcp>=4.0.0",
 
     # 配置 / 日志
@@ -70,13 +67,12 @@ build-backend = "setuptools.build_meta"
 py-modules = ["app", "run_server"]
 
 [tool.setuptools.packages.find]
-include = ["api*", "core*", "harness*", "skills*", "tools*", "storage*", "workflows*", "jobs*", "evals*", "docs.ops"]
+include = ["api*", "core*", "harness*", "skills*", "tools*", "storage*", "workflows*", "jobs*", "evals*"]
 
 [tool.setuptools.package-data]
 "skills.beta_alpha" = ["chains/*.yaml"]
 "evals" = ["datasets/*.json"]
 "workflows.quant.studies" = ["source_migration.json"]
-"docs.ops" = ["dependency_baseline.json"]
 
 [tool.pytest.ini_options]
 cache_dir = "output/.pytest_cache"

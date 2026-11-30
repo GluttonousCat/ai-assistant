@@ -745,8 +745,8 @@ T_DISCLOSURE_DATE = "fin.disclosure_date"
 T_FINA_MAINBZ = "fin.fina_mainbz"
 T_FIN_SYNC_META = "fin.sync_meta"
 
-# The DDL for chain-graph table fin.chain_extract has moved to beta_alpha/schema.py
-# (module-local ensure functions; the beta_alpha subsystem is self-governing)
+# The DDL of fin.chain_extract lives in storage/schema/industry.py
+# (ensure_chain_extract_schema).
 
 
 _ensured = False

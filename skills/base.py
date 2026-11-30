@@ -32,12 +32,6 @@ class BaseSkill(ABC):
 
     name: str = ""
     description: str = ""
-    intent_keywords: List[str] = []
-
-    def match_intent(self, user_input: str) -> bool:
-        """Return whether the user input matches this skill."""
-        text = user_input.lower()
-        return any(kw in text for kw in self.intent_keywords)
 
     @abstractmethod
     def run(self, context: SkillContext) -> SkillContext:

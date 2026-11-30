@@ -48,7 +48,6 @@ class ScannedReportSkill(BaseSkill):
         "扫描件研报分析: 图片型 PDF 逐页视觉识别(OCR)回写正文, "
         "再进行结构化提取与专业解读"
     )
-    intent_keywords = ["扫描件", "扫描研报", "图片PDF", "图片pdf", "扫描文档"]
 
     # Page cap for vision OCR per report (cost guardrail; reports are usually 5-30 pages)
     MAX_OCR_PAGES = 10
