@@ -235,23 +235,52 @@ def test_all_day_downloader_never_downloads_beside_a_round(monkeypatch, tmp_path
         assert service._download("g") == {"status": "busy"}
 
 
-def test_all_day_downloader_spaces_attempts_and_backs_off_after_failures(monkeypatch):
+def test_all_day_downloader_spaces_attempts_and_repeats_an_empty_round_in_an_hour(monkeypatch):
     config = Mock(zsxq_group_id="g", get=lambda key, default=None: default)
     monkeypatch.setattr(scheduler, "get_config", lambda: config)
-    outcomes = iter([{"total": 1, "failed": 1}, {"total": 1, "failed": 1},
-                     {"total": 1, "success": 1}, {"total": 0, "success": 0, "failed": 0}])
+    monkeypatch.setattr(scheduler.random, "uniform", lambda low, high: 200)
+    outcomes = iter([{"total": 1, "failed": 1}, {"status": "busy"}, {"total": 1, "success": 1},
+                     {"total": 0, "success": 0, "failed": 0}, {"paused": True}, {"total": 1, "success": 1}])
     service = scheduler.ZSXQDownloadScheduler()
     monkeypatch.setattr(service, "_download", lambda group: next(outcomes))
     waits = []
 
     async def wait(seconds):
         waits.append(seconds)
-        if len(waits) == 4:
+        if len(waits) == 6:
             service._stop.set()
 
     monkeypatch.setattr(service, "_wait", wait)
     asyncio.run(service._loop())
-    assert [round(seconds) for seconds in waits] == [600, 1200, 300, 60]
+    assert [round(seconds) for seconds in waits] == [400, 60, 200, 3600, 3600, 200]
+
+
+def test_an_empty_queue_reads_the_newest_page_of_the_list_before_waiting(monkeypatch):
+    calls = []
+
+    class Downloader:
+        def __init__(self, *args):
+            pass
+
+        def download_retry(self, limit):
+            calls.append("retry")
+            return {"total": 0, "success": 0, "failed": 0}
+
+        def download_pending(self, max_files):
+            calls.append("pending")
+            return {"total": 0, "success": 0, "failed": 0}
+
+        def collect_files(self, max_pages):
+            calls.append(("list", max_pages))
+            return {"total": 20, "new": 0}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(fetch, "FileDownloader", Downloader)
+    monkeypatch.setattr(fetch, "get_config", lambda: Mock(zsxq_cookie="cookie"))
+    assert fetch.download_next("g") == {"total": 0, "success": 0, "failed": 0}
+    assert calls == ["retry", "pending", ("list", 1), "pending"]      # one page, newest first: one request
 
 
 def test_offpeak_report_is_parsed_before_it_is_analyzed(monkeypatch):

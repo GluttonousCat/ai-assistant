@@ -1,6 +1,7 @@
 """Independent schedules for report collection and off-peak document processing."""
 
 import asyncio
+import random
 from datetime import timedelta
 from functools import lru_cache
 
@@ -93,11 +94,16 @@ class ZSXQScheduleScheduler(ScheduledTask):
 
 
 class ZSXQDownloadScheduler(ScheduledTask):
-    """Downloads between the scheduled rounds, one file per interval all day."""
+    """Downloads between the scheduled rounds: one file per round, a few minutes apart while
+    anything is left; a round that finds nothing, the newest page of the file list included,
+    is repeated in an hour."""
 
     def __init__(self):
         super().__init__("知识星球研报下载")
-        self.interval = int(get_config().get("zsxq.download_interval_sec", 300))
+        config = get_config()
+        self.spacing = (int(config.get("zsxq.download_interval_min_sec", 180)),
+                        int(config.get("zsxq.download_interval_max_sec", 300)))
+        self.idle_poll = int(config.get("zsxq.idle_poll_sec", 3600))
         self.last_result = None
 
     @property
@@ -113,7 +119,8 @@ class ZSXQDownloadScheduler(ScheduledTask):
 
     async def _loop(self):
         group = get_config().zsxq_group_id
-        logger.info("研报下载全天运行，相邻两次至少间隔 %s 秒", self.interval)
+        logger.info("研报下载全天运行: 有文件时隔 %s–%s 秒一篇, 没有文件时每 %s 秒看一次最新列表",
+                    *self.spacing, self.idle_poll)
         failures = 0
         while not self._stop.is_set():
             started = local_time()
@@ -124,9 +131,18 @@ class ZSXQDownloadScheduler(ScheduledTask):
                 result = {"failed": 1}
             self.last_result = result
             failures = failures + 1 if result.get("failed") else 0
-            # An empty queue is rechecked every minute and costs no request. Each failure
-            # doubles the wait, so a dead cookie or a vanished file is never hammered.
-            wait = min(self.interval * 2 ** failures, 3600) if result.get("total") or failures else 60
+            # One file goes out per round, a random few minutes after the last. Each failure
+            # doubles that wait up to an hour, so a vanished file is never hammered; a refused
+            # account never gets this far, the pause returns before any request. A round that
+            # finds nothing, the newest page of the file list included, is repeated in an hour.
+            if result.get("status") == "busy":
+                wait = 60                                    # the round is running: look again in a minute
+            elif result.get("failed"):
+                wait = min(random.uniform(*self.spacing) * 2 ** failures, 3600)
+            elif result.get("total"):
+                wait = random.uniform(*self.spacing)
+            else:
+                wait = self.idle_poll
             await self._wait(max(1, wait - (local_time() - started).total_seconds()))
 
 

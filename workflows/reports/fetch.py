@@ -35,7 +35,8 @@ def _process_one_report(group_id: str) -> str:
 
 
 def download_next(group_id: str) -> dict:
-    """Download one file for the all-day downloader: a due retry first, then the newest pending file."""
+    """Download one file for the all-day downloader: a due retry first, then the newest pending file.
+    With nothing left locally, the newest page of the file list says whether a report has arrived."""
     cookie = get_config().zsxq_cookie
     if not cookie:
         return {"error": "no cookie"}
@@ -46,6 +47,10 @@ def download_next(group_id: str) -> dict:
         stats = dl.download_retry(limit=1)
         if not stats.get("total"):
             stats = dl.download_pending(max_files=1)
+        if not stats.get("total"):
+            listed = dl.collect_files(max_pages=1)
+            stats = {"total": 0, "success": 0, "failed": 1, "error": listed["error"]} if listed.get("error") \
+                else dl.download_pending(max_files=1)
     finally:
         dl.close()
     if stats.get("success"):

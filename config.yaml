@@ -44,7 +44,9 @@ zsxq:
   crawl_interval_max: 2.5
   download_long_sleep_min: 60
   download_long_sleep_max: 120
-  download_interval_sec: 300    # All-day downloader: seconds between two rounds, one file each
+  download_interval_min_sec: 180   # All-day downloader: one file per round, a random 3-5 minutes apart
+  download_interval_max_sec: 300
+  idle_poll_sec: 3600              # Nothing left to download: read the newest page of the file list again in an hour
 
 # Collection times in Asia/Shanghai.
 zsxq_schedule:
