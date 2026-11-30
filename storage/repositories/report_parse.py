@@ -13,7 +13,7 @@ def load_parse(report_id):
     ensure_report_parse_schema()
     with PgClient(read_only=True) as pg:
         return pg.fetch_one(
-            "SELECT parser, version, file_size, page_count, parse_json, missing "
+            "SELECT parser, version, file_size, page_count, parse_json, missing, created_at "
             "FROM fin.report_parse WHERE report_id=%s",
             (report_id,),
         )

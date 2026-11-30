@@ -120,6 +120,8 @@ def test_attachment_queries_in_isolated_postgres(monkeypatch):
             file_id bigint PRIMARY KEY, report_id integer, topic_id bigint, file_name text) ON COMMIT DROP""")
         pg.execute("CREATE TEMP TABLE report_forecast (report_id int) ON COMMIT DROP")
         pg.execute("CREATE TEMP TABLE report_parse (report_id int) ON COMMIT DROP")
+        pg.execute("CREATE TEMP TABLE report_doc (report_id int) ON COMMIT DROP")
+        pg.execute("CREATE TEMP TABLE report_fact (report_id int) ON COMMIT DROP")
 
         class TempDatabase:
             def execute(self, sql, params=None):

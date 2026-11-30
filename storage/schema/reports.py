@@ -101,12 +101,54 @@ DDL_REPORT_PARSE_UPGRADES = (
     "ALTER TABLE fin.report_parse ALTER COLUMN parse_json TYPE jsonb USING parse_json::jsonb",
 )
 
+# Structured document of a report (report structure v1.0): what the model read out of the parsed
+# blocks after a program checked every finding against the block it cites. One row per report,
+# replaced when the report is structured again. Deleted with its report by
+# report_duplicates._delete_row, like report_parse.
+DDL_REPORT_DOC = """
+CREATE TABLE IF NOT EXISTS fin.report_doc (
+    report_id      INTEGER PRIMARY KEY REFERENCES fin.report_meta(report_id),
+    schema_version VARCHAR(16),             -- shape of doc, e.g. v1.0
+    extractor      VARCHAR(64),             -- extraction logic and its version
+    model          VARCHAR(64),             -- model that read the blocks
+    doc            JSONB,                   -- rating, target price, forecasts, revisions, thesis, catalysts, risks
+    stats          JSONB,                   -- how many findings were kept, repaired and dropped, and the model calls
+    created_at     TIMESTAMP DEFAULT now()
+);
+COMMENT ON TABLE fin.report_doc IS '研报结构化文档(v1.0): 每条结论带解析块锚点';
+"""
+
+# The numbers of the document as rows, for questions across reports ("every broker's FY2027E
+# EPS for one company"). Written by the program from the document in the same transaction.
+DDL_REPORT_FACT = """
+CREATE TABLE IF NOT EXISTS fin.report_fact (
+    id          BIGSERIAL PRIMARY KEY,
+    report_id   INTEGER NOT NULL REFERENCES fin.report_meta(report_id),
+    fact_type   VARCHAR(24),                -- financial | revision | target_price
+    subject     VARCHAR(128),               -- ticker, or the name of the commodity or indicator
+    metric      VARCHAR(48),                -- revenue | net_profit | eps | ... | target_price
+    period      VARCHAR(24),                -- FY2026E | 2026Q1E | CY2026 | NA
+    value       NUMERIC,
+    unit        VARCHAR(32),
+    currency    VARCHAR(8),
+    kind        VARCHAR(16),                -- estimate | actual | previous | consensus | current
+    dims        JSONB,                      -- basis (GAAP / non-GAAP), the metric and period as printed
+    anchor      VARCHAR(16),                -- block the number was read from
+    created_at  TIMESTAMP DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_report_fact_subject ON fin.report_fact (subject, metric, period);
+CREATE INDEX IF NOT EXISTS idx_report_fact_report ON fin.report_fact (report_id, fact_type);
+COMMENT ON TABLE fin.report_fact IS '研报结构化文档里的数值事实(拉平成行, 供跨研报查询)';
+"""
+
 REPORT_DDL = [
     DDL_REPORT_META,
     DDL_REPORT_FORECAST,
     DDL_REPORT_SYNC_META,
     DDL_REPORT_MERGED,
     DDL_REPORT_PARSE,
+    DDL_REPORT_DOC,
+    DDL_REPORT_FACT,
 ]
 
 T_REPORT_META = "fin.report_meta"
@@ -139,6 +181,19 @@ def ensure_report_parse_schema() -> None:
             if shape.get("parse_json") == "text":
                 cur.execute(DDL_REPORT_PARSE_UPGRADES[1])
         _report_parse_ensured = True
+
+
+_report_structure_ensured = False
+
+
+def ensure_report_structure_schema() -> None:
+    """Create fin.report_doc and fin.report_fact where a database predates them (idempotent, once per process)."""
+    global _report_structure_ensured
+    if not _report_structure_ensured:
+        with ddl_cursor() as cur:
+            cur.execute(DDL_REPORT_DOC)
+            cur.execute(DDL_REPORT_FACT)
+        _report_structure_ensured = True
 
 
 # (the v_report_ready view was dropped 2026-10-11: zero query consumers in the whole DB,

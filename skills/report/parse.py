@@ -32,7 +32,7 @@ def parse_report(report_id) -> bool:
         return False
     file_size, page_count = os.path.getsize(path), page_count(path)
     stored = report_parse.load_parse(report_id)
-    pages = _kept(stored, file_size)
+    pages = kept_pages(stored, file_size)
     if ((row.get("content_text") or "").startswith(PAGE_MARK.split("{")[0])
             and len(pages) == page_count and not _missing(pages)):
         return True
@@ -68,7 +68,7 @@ def parse_report(report_id) -> bool:
     return bool(parsed and text.strip() and report_text.save_ocr_text(report_id, text))
 
 
-def _kept(stored, file_size) -> list:
+def kept_pages(stored, file_size) -> list:
     """Pages an earlier run left for this very file, read by the current detector and parser logic."""
     if not stored or (stored["parser"], stored["version"], stored["file_size"]) != (
             report_parse.PARSER, PARSE_VERSION, file_size):

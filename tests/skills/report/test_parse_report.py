@@ -84,7 +84,7 @@ def test_a_parse_stored_by_another_version_of_the_parser_is_made_again(monkeypat
     assert spy.call_args.kwargs["done"] == set()
     # A page list stored as text, from before the column turned JSONB, is still read.
     stored = {**_stored(path, [_page(1), _page(2)]), "parse_json": json.dumps([_page(1), _page(2)])}
-    assert [page["page"] for page in parse._kept(stored, path.stat().st_size)] == [1, 2]
+    assert [page["page"] for page in parse.kept_pages(stored, path.stat().st_size)] == [1, 2]
 
 
 def test_pages_kept_from_an_interrupted_run_are_not_parsed_again(monkeypatch, tmp_path):

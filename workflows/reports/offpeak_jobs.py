@@ -57,6 +57,7 @@ def process_pending():
     from workflows.reports.reanalyze import upgrade
     from tools.finance.report_meta_analysis import analyze_pending
     from skills.report.ocr import process_ocr
+    from skills.report.structure import structure_report
     from skills.report.translate import translate_report
 
     workers = int(get_config().get("offpeak_processing.workers", 1))
@@ -64,6 +65,7 @@ def process_pending():
         "report_extract": _extract_report,
         "report_batch": _extract_batch,
         "report_ocr": process_ocr,
+        "report_structure": structure_report,
         "report_chain": lambda report_id: extract_chain(report_id, CHAIN_EXTRACT_PROMPT, retry_errors=True),
         "report_translate": translate_report,
         "report_metadata": analyze_pending,

@@ -243,6 +243,7 @@ class ReportSkill(BaseSkill):
         try:
             enqueue("report_chain", report_id=report_id)
             enqueue("report_translate", report_id=report_id)
+            enqueue("report_structure", report_id=report_id)
         except OSError:
             logger.exception("研报 #%s 已保存，后续任务排队失败", report_id)
 
