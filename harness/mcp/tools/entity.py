@@ -329,7 +329,9 @@ def get_session_history(limit: int = 5, keyword: str = "") -> Dict[str, Any]:
     import json
     from pathlib import Path
     from core.config import get_config
+    from harness.caller import current_caller
 
+    caller = current_caller()
     tdir = Path(get_config().root_dir) / "logs" / "trajectories"
     if not tdir.exists():
         return {"turns": [], "note": "无轨迹日志"}
@@ -338,6 +340,9 @@ def get_session_history(limit: int = 5, keyword: str = "") -> Dict[str, Any]:
     ]
     turns = []
     for f in files:
+        # Each web account and each WeCom chat replays only its own conversations.
+        if caller and caller.scope and not f.name.startswith(caller.scope):
+            continue
         user_q, answer, ts = "", [], ""
         try:
             for line in f.open(encoding="utf-8"):
@@ -348,7 +353,7 @@ def get_session_history(limit: int = 5, keyword: str = "") -> Dict[str, Any]:
                 et, payload = ev.get("event"), ev.get("data") or {}
                 if et == "turn_start":
                     ts = (ev.get("ts") or "")[:19]
-                    user_q = str(payload.get("input", ""))[:120]
+                    user_q = str(ev.get("text") or "")[:120]
                 elif et == "delta" and payload.get("text"):
                     if payload.get("replace"):
                         answer = []

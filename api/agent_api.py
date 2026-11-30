@@ -25,12 +25,17 @@ async def agent_stream_endpoint(request: AgentChatRequest,
     session_id = f"user-{current.user_id}-{request.session_id}" if request.session_id else None
 
     async def gen():
+        from harness.caller import Caller, as_caller
         from harness.loop import run_agent_stream
+        # Every tool of this conversation sees who is asking: another account's
+        # trajectories and files outside the platform stay out of reach.
+        caller = Caller(scope=f"user-{current.user_id}-", role=current.role)
         # HTTP SSE is independent of stdout. Process-wide redirection across
         # awaits would interfere with concurrent requests and background jobs.
         try:
-            async for chunk in run_agent_stream(text, session_id, _sse):
-                yield chunk
+            with as_caller(caller):
+                async for chunk in run_agent_stream(text, session_id, _sse):
+                    yield chunk
         except Exception as e:  # noqa: BLE001
             yield _sse("error", {"message": f"Agent 执行失败: {e}"})
         yield _sse("done", {})

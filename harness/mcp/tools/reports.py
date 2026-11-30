@@ -287,6 +287,24 @@ def fetch_annual_report(
     }
 
 
+def _readable(path: str) -> bool:
+    """Local clients and administrators may read any file, which is what this
+    tool is for on a personal machine; other accounts stay inside the platform's
+    own directories (output/ plus agent.sandbox.readable_roots)."""
+    from pathlib import Path
+    from core.config import get_config
+    from harness.caller import current_caller
+
+    caller = current_caller()
+    if caller is None or caller.role == "admin":
+        return True
+    config = get_config()
+    target = Path(path).resolve()
+    roots = [Path(config.root_dir) / "output"]
+    roots += [Path(root) for root in (config.get("agent.sandbox.readable_roots") or [])]
+    return any(target.is_relative_to(root.resolve()) for root in roots)
+
+
 @REGISTRY.tool(
     name="extract_document",
     domain="report",
@@ -294,7 +312,7 @@ def fetch_annual_report(
         "解析**用户提供的本地文件**为纯文本: 支持 PDF/DOCX/TXT/MD。普通 PDF 走文本层抽取; "
         "无文本层的扫描件 (图片型 PDF) 自动走视觉 OCR (慢, 每页需调视觉模型, 上限 10 页)。"
         "区别: 平台已入库的研报不要用本工具, 用 read_report (report_id 来自 search_reports)。"
-        "只返回文本, 不写库。"
+        "只返回文本, 不写库。普通账号只能读平台 output 目录下的文件。"
     ),
     params_schema=obj_schema(
         {
@@ -315,6 +333,8 @@ def extract_document(
     import os
 
     path = os.path.abspath(file_path)
+    if not _readable(path):
+        raise ToolError("当前账号只能读取平台 output 目录下的文件")
     if not os.path.exists(path):
         raise ToolError(f"文件不存在: {path}")
 
@@ -377,6 +397,8 @@ def extract_pdf_tables(
     import os
 
     path = os.path.abspath(file_path)
+    if not _readable(path):
+        raise ToolError("当前账号只能读取平台 output 目录下的文件")
     if not os.path.exists(path):
         raise ToolError(f"文件不存在: {path}")
     if not path.lower().endswith(".pdf"):

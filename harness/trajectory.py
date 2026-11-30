@@ -61,6 +61,12 @@ def _noop(event: str, data: Any) -> None:
     pass
 
 
+def file_prefix(session_id: Optional[str]) -> str:
+    """Start of the file names that hold this session's turns."""
+    sid = (session_id or "cli").replace("/", "_").replace("\\", "_")[:48]
+    return f"{sid}_"
+
+
 def open_turn(session_id: Optional[str], text: str) -> Callable[[str, Any], None]:
     """Open one turn's trajectory file, write turn_start; returns a (event, data)->None tee function.
 
@@ -69,8 +75,8 @@ def open_turn(session_id: Optional[str], text: str) -> Callable[[str, Any], None
     try:
         if not get_config().get("agent.trajectory.enabled", True):
             return _noop
-        sid = (session_id or "cli").replace("/", "_").replace("\\", "_")[:48]
-        path = _dir() / f"{sid}_{datetime.now():%Y%m%d_%H%M%S_%f}.jsonl"
+        prefix = file_prefix(session_id)
+        path = _dir() / f"{prefix}{datetime.now():%Y%m%d_%H%M%S_%f}.jsonl"
         _dir().mkdir(parents=True, exist_ok=True)
         with _LOCK:
             _cleanup_locked(time.time())
@@ -85,7 +91,7 @@ def open_turn(session_id: Optional[str], text: str) -> Callable[[str, Any], None
                 f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
 
     try:
-        _write({"event": "turn_start", "session": sid, "text": text})
+        _write({"event": "turn_start", "session": prefix[:-1], "text": text})
     except Exception as e:  # noqa: BLE001
         logger.warning(f"轨迹日志写入失败 (本轮不记录): {e}")
         return _noop
