@@ -118,19 +118,21 @@ def test_queue_survives_cutoff_and_repeated_submission(monkeypatch, tmp_path):
 def test_no_daytime_sdk_call_for_single_report_metadata(monkeypatch):
     from tools.finance import report_meta_analysis as metadata
 
-    client, pg = Mock(), Mock()
-    pg.fetch_one.return_value = {"file_name": "研报.pdf"}
+    client, saved = Mock(), Mock()
     monkeypatch.setattr(metadata, "ensure_meta_columns", lambda: None)
     monkeypatch.setattr(metadata, "get_config", lambda: Mock(openai_api_key=True))
+    monkeypatch.setattr(metadata.report_analysis, "file_name_source",
+                        lambda _: {"file_name": "研报.pdf"})
+    monkeypatch.setattr(metadata.report_analysis, "save_file_meta", saved)
     monkeypatch.setattr(metadata, "_get_llm", lambda: (client, "model"))
     with monkeypatch.context() as m:
         m.setattr(offpeak, "is_offpeak", lambda: True)
         with offpeak.background_models():
             m.setattr(offpeak, "is_offpeak", lambda: False)
             with pytest.raises(offpeak.OffPeakEnded):
-                metadata.analyze_report_meta(42, pg=pg)
+                metadata.analyze_report_meta(42)
     assert not client.mock_calls
-    pg.execute.assert_not_called()
+    saved.assert_not_called()
 
 
 def test_drain_runs_units_in_parallel_only_when_asked(monkeypatch, tmp_path):

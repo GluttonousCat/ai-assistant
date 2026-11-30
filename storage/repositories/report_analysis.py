@@ -210,3 +210,37 @@ def extracted_attachments():
             "AND extraction_status='extracted' AND file_path ~* '\\.pdf$' "
             "AND content_text !~ '^\\[\\[PDF_PAGE:' ORDER BY report_id DESC"
         )
+
+
+def file_name_source(report_id):
+    """What the file-name pass reads: the name and the fields it fills in."""
+    with PgClient(read_only=True) as pg:
+        return pg.fetch_one(
+            "SELECT report_id, file_name, title, org_name, industry "
+            "FROM fin.report_meta WHERE report_id=%s",
+            (int(report_id),),
+        )
+
+
+def file_name_candidates(limit, offset=0, force=False):
+    """Reports whose metadata comes from the file name; topic texts are not reports."""
+    missing = "(org_name IS NULL OR org_name='' OR industry IS NULL OR industry='')"
+    with PgClient(read_only=True) as pg:
+        rows = pg.fetch_all(
+            f"SELECT report_id FROM fin.report_meta WHERE {_REPORT_SOURCE} "
+            + ("" if force else f"AND {missing} ")
+            + "ORDER BY report_id LIMIT %s" + (" OFFSET %s" if force else ""),
+            (limit, offset) if force else (limit,),
+        )
+    return [row["report_id"] for row in rows]
+
+
+def save_file_meta(report_id, fields):
+    """Store the fields taken from the file name; a market left out keeps its stored value."""
+    with PgClient() as pg:
+        pg.execute(
+            "UPDATE fin.report_meta SET title=%s, org_name=%s, target=%s, industry=%s, "
+            "region=%s, market=COALESCE(%s, market) WHERE report_id=%s",
+            (fields["title"], fields["org_name"], fields["target"], fields["industry"],
+             fields["region"], fields["market"], int(report_id)),
+        )

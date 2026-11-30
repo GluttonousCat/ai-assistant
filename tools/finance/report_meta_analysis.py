@@ -31,12 +31,12 @@ from __future__ import annotations
 from core.json_response import parse_json_response
 import json
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from core.config import get_config
 from core.offpeak import OffPeakEnded, check_model_window
 from core.logger import get_logger
-from storage.pg import PgClient
+from storage.repositories import report_analysis
 from storage.pg_schema import ensure_report_analysis_columns
 
 logger = get_logger(__name__)
@@ -137,8 +137,7 @@ def _thinking_kwargs() -> Dict[str, Any]:
 _parse_json = parse_json_response
 
 
-def analyze_report_meta(report_id: int, pg: Optional[PgClient] = None,
-                        force: bool = False) -> bool:
+def analyze_report_meta(report_id: int, force: bool = False) -> bool:
     """
     Single report: extract institution/subject/industry/region/market from
     the file name and store it. Already extracted (org+industry present) and
@@ -147,57 +146,51 @@ def analyze_report_meta(report_id: int, pg: Optional[PgClient] = None,
     ensure_meta_columns()
     if not get_config().openai_api_key:
         return False
+    row = report_analysis.file_name_source(report_id)
+    if not row:
+        return False
+    if not force and row.get("org_name") and row.get("industry") \
+            and row.get("title") != (row.get("file_name") or ""):
+        return False
+    filename = (row.get("file_name") or row.get("title") or "").strip()
+    if not filename:
+        return False
 
-    def _run(pgc: PgClient) -> bool:
-        row = pgc.fetch_one(
-            "SELECT report_id, file_name, title, org_name, industry "
-            "FROM fin.report_meta WHERE report_id=%s", (report_id,))
-        if not row:
-            return False
-        if not force and row.get("org_name") and row.get("industry")                 and row.get("title") != (row.get("file_name") or ""):
-            return False
-        filename = (row.get("file_name") or row.get("title") or "").strip()
-        if not filename:
-            return False
+    # The name is read and the result written in two short transactions, so no
+    # pooled connection is held while the model thinks.
+    client, model = _get_llm()
+    if check_model_window():
+        client = client.with_options(max_retries=0)
+    # Thinking switch/budget sourced identically to LLMClient (config llm.enable_thinking / llm.max_tokens)
+    resp = client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user",
+                   "content": META_EXTRACT_PROMPT.format(filename=filename)}],
+        temperature=0.0,
+        **_thinking_kwargs())
+    data = _parse_json(resp.choices[0].message.content or "")
+    if not data:
+        logger.warning(f"#{report_id} LLM Analysis 解析失败: {filename[:40]}")
+        return False
+    report_analysis.save_file_meta(report_id, _file_meta_fields(data, filename))
+    return True
 
-        client, model = _get_llm()
-        if check_model_window():
-            client = client.with_options(max_retries=0)
-        # Thinking switch/budget sourced identically to LLMClient (config llm.enable_thinking / llm.max_tokens)
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user",
-                       "content": META_EXTRACT_PROMPT.format(filename=filename)}],
-            temperature=0.0,
-            **_thinking_kwargs())
-        data = _parse_json(resp.choices[0].message.content or "")
-        if not data:
-            logger.warning(f"#{report_id} LLM Analysis 解析失败: {filename[:40]}")
-            return False
 
-        org = (str(data.get("org") or "").strip())[:64] or None
-        target = (str(data.get("target") or "").strip())[:64] or None
-        industry = (str(data.get("industry") or "").strip())[:64] or None
-        region = (str(data.get("region") or "").strip())[:64] or None
-        market = str(data.get("market") or "").strip()
-        market = _MARKET_REMAP.get(market, market)
-        if market not in _MARKETS:
-            market = None
-        # Cleaned title: fall back to the original file name if empty (suffix stripped)
-        title = (str(data.get("title") or "").strip())[:200]
-        if not title:
-            title = re.sub(r"\.(pdf|mp3|txt|docx?)$", "", filename, flags=re.I)[:200]
-
-        pgc.execute(
-            "UPDATE fin.report_meta SET title=%s, org_name=%s, target=%s, industry=%s, "
-            "region=%s, market=COALESCE(%s, market) WHERE report_id=%s",
-            (title, org, target, industry, region, market, report_id))
-        return True
-
-    if pg is not None:
-        return _run(pg)
-    with PgClient() as pgc:
-        return _run(pgc)
+def _file_meta_fields(data: Dict[str, Any], filename: str) -> Dict[str, Any]:
+    org = (str(data.get("org") or "").strip())[:64] or None
+    target = (str(data.get("target") or "").strip())[:64] or None
+    industry = (str(data.get("industry") or "").strip())[:64] or None
+    region = (str(data.get("region") or "").strip())[:64] or None
+    market = str(data.get("market") or "").strip()
+    market = _MARKET_REMAP.get(market, market)
+    if market not in _MARKETS:
+        market = None
+    # Cleaned title: fall back to the original file name if empty (suffix stripped)
+    title = (str(data.get("title") or "").strip())[:200]
+    if not title:
+        title = re.sub(r"\.(pdf|mp3|txt|docx?)$", "", filename, flags=re.I)[:200]
+    return {"title": title, "org_name": org, "target": target, "industry": industry,
+            "region": region, "market": market}
 
 
 def analyze_pending(limit: int = 50, force: bool = False,
@@ -205,18 +198,7 @@ def analyze_pending(limit: int = 50, force: bool = False,
     """Batch: process reports missing metadata (force=True re-extracts
     everything via limit/offset)"""
     ensure_meta_columns()
-    with PgClient() as pg:
-        if force:
-            ids = [r["report_id"] for r in pg.fetch_all(
-                "SELECT report_id FROM fin.report_meta "
-                "WHERE COALESCE(source,'') NOT IN ('zsxq_topic','zsxq_topic_pdf_absent') ORDER BY report_id "
-                "LIMIT %s OFFSET %s", (limit, offset))]
-        else:
-            ids = [r["report_id"] for r in pg.fetch_all(
-                "SELECT report_id FROM fin.report_meta "
-                "WHERE (org_name IS NULL OR org_name = '' OR industry IS NULL OR industry = '') "
-                "AND COALESCE(source,'') NOT IN ('zsxq_topic','zsxq_topic_pdf_absent') "
-                "ORDER BY report_id LIMIT %s", (limit,))]
+    ids = report_analysis.file_name_candidates(limit, offset, force)
     if not ids:
         return 0
     n = 0
