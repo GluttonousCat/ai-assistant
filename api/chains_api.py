@@ -2,9 +2,11 @@
 from __future__ import annotations
 import asyncio
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from api.deps import require_admin
 from api.events import sse as _sse
+from core.security import TokenPayload
 
 fin_router = APIRouter(prefix="/api/v1", tags=["chains"])
 
@@ -107,8 +109,13 @@ async def forge_chain_stream_endpoint(request: Dict[str, Any]):
 
 
 @fin_router.post("/chains/save")
-async def save_chain_endpoint(request: Dict[str, Any]):
-    """Save a seed chain (edited LLM draft / user-written; structure validated server-side)"""
+async def save_chain_endpoint(
+    request: Dict[str, Any], current: TokenPayload = Depends(require_admin)
+):
+    """Save a seed chain (edited LLM draft / user-written; structure validated server-side)
+
+    A seed chain is shared by every account, so changing one is an administrator action.
+    """
     from pathlib import Path as _P
 
     from skills.beta_alpha.forge import save_chain_yaml
@@ -116,4 +123,4 @@ async def save_chain_endpoint(request: Dict[str, Any]):
     ok, errors, path = await asyncio.to_thread(save_chain_yaml, yaml_text, "web")
     if not ok:
         raise HTTPException(status_code=400, detail="; ".join(errors))
-    return {"saved": True, "chain_id": _P(path).stem, "path": path}
+    return {"saved": True, "chain_id": _P(path).stem}
