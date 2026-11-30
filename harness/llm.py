@@ -12,12 +12,17 @@ config.yaml structure:
         default:   {model: xxx}          # fallback (required)
         agent:     {model: xxx}          # Skill/Agent reasoning (high performance)
         extract:   {model: xxx}          # structured extraction of research reports
+        nl2sql:    {model: xxx, enable_thinking: false, max_tokens: 4096}
+                                         # purpose-level override of the switch and of the output budget
         vision:    {model: xxx, enable_thinking: false}   # purpose-level override of the thinking switch
         embedding: {model: xxx}          # vectors (reserved)
       # Each purpose may override api_key/base_url (defaults to .env OPENAI_API_KEY/OPENAI_BASE_URL)
 
-Thinking-switch injection (handled uniformly by the client; business code no longer passes enable_thinking):
-    explicit kwargs > purpose override llm.models.<purpose>.enable_thinking > global llm.enable_thinking > True
+Injection (handled uniformly by the client; business code no longer passes either):
+    enable_thinking: explicit kwargs > llm.models.<purpose>.enable_thinking > global llm.enable_thinking > True
+    max_tokens:      explicit kwargs > llm.models.<purpose>.max_tokens > global llm.max_tokens
+A purpose may only take a small budget together with thinking switched off: a thinking model
+spends the budget on reasoning first and returns empty content (docs/agents/llm_models.md).
 
 Purpose -> scenario mapping (code selects by semantics, unaware of concrete model names):
     agent    : FinQuerySkill SQL generation / result interpretation, ReportSkill synthesis / Q&A, intent recognition L2
@@ -77,12 +82,13 @@ class LLMClient:
         """
         Thinking and token budget are injected uniformly here:
         - enable_thinking: purpose override > global llm.enable_thinking > default on (strongest thinking)
-        - max_tokens: global llm.max_tokens (shared budget for thinking and body text; must be generous —
-          a too-small budget once let thinking exhaust it and yield empty content; see docs/agents/llm_models.md)
+        - max_tokens: purpose override > global llm.max_tokens (the budget is shared by thinking and
+          body text; a thinking model needs it generous — a too-small budget once let thinking exhaust
+          it and yield empty content; see docs/agents/llm_models.md)
         """
         cfg = get_config()
         kw: Dict[str, Any] = {}
-        mt = cfg.get("llm.max_tokens")
+        mt = cfg.get(f"llm.models.{self.purpose}.max_tokens") or cfg.get("llm.max_tokens")
         if mt:
             # Tolerance: accept thousands separators (config once contained "32,768")
             kw["max_tokens"] = int(str(mt).replace(",", "").strip())
@@ -178,8 +184,13 @@ class LLMClient:
                            for _, part in sorted(calls.items())] or None})
 
     def stream(self, input_data: Union[str, MessageList], **kwargs) -> Iterator[str]:
-        """Streaming call, yields text chunks (reasoning blocks of thinking models are skipped automatically; body text only)."""
+        """Streaming call, yields text chunks (reasoning blocks of thinking models are skipped automatically; body text only).
+
+        Usage is requested like in stream_with_tools: without stream_options a provider sends
+        none for a stream and the call would be metered with zero tokens.
+        """
         messages = self._normalize(input_data)
+        kwargs.setdefault("stream_options", {"include_usage": True})
         response = self._tracked(stream=True, messages=messages, **kwargs)
         for chunk in response:
             content = chunk.choices[0].delta.content if chunk.choices else None

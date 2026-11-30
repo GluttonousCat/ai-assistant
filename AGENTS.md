@@ -117,9 +117,10 @@ sections=三~七节按 L1 小节全量（mdna 全量/治理·事项关键词/股
 ## 4. 模型路由（改模型只动 config.yaml）
 
 `config.yaml llm.models.<用途>`：default/agent/extract/analysis/nl2sql=deepseek-v4.1-flash-1017，
-vision=qwen3.8-omni-flash。**思考开关由 `llm.enable_thinking` 全局控制
-（当前 true=最强思考；vision 用途已覆盖关闭）；`llm.max_tokens` 必须给足（32768，思考与
-正文共用预算）——两者由 `harness/llm.py` 统一注入，业务代码禁止传 `enable_thinking`**。
+vision=qwen3.8-omni-flash。**思考开关由 `llm.enable_thinking` 全局控制（当前 true=最强思考），预算由
+`llm.max_tokens` 给足（32768，思考与正文共用）；用途可用 `llm.models.<用途>.enable_thinking` / `.max_tokens`
+覆盖——vision 关思考，nl2sql 关思考并限 4096（只出一条 SELECT）。小预算只能与关思考同时配置，
+否则思考吃光预算、正文为空。两者由 `harness/llm.py` 统一注入，业务代码禁止传 `enable_thinking`/`max_tokens`**。
 代码用 `get_agent_llm()/get_extract_llm()/get_vision_llm()` 工厂，禁止硬编码模型名。详见
 [docs/agents/llm_models.md](docs/agents/llm_models.md)。
 

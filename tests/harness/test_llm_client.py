@@ -119,3 +119,38 @@ def test_stream_cut_off_before_the_end_is_metered_as_a_failure(monkeypatch):
         "".join(client.stream("研报正文"))
     after = metrics.snapshot()["llm"]["extract"]
     assert after["fails"] - before.get("fails", 0) == 1
+
+
+def test_a_text_stream_asks_for_usage_and_meters_it(monkeypatch):
+    from core import metrics
+
+    seen = []
+
+    def create(**kwargs):
+        seen.append(kwargs)
+        return iter([
+            _chunk("甲"),
+            _chunk("乙"),
+            _chunk(usage={"prompt_tokens": 3000, "completion_tokens": 20,
+                          "total_tokens": 3020}),        # the usage chunk carries no choices
+        ])
+
+    client = client_answered_by(create, monkeypatch)
+    before = metrics.snapshot()["llm"].get("extract", {})
+    assert "".join(client.stream("研报正文")) == "甲乙"
+    assert seen[0]["stream_options"] == {"include_usage": True}
+    after = metrics.snapshot()["llm"]["extract"]
+    assert after["pt"] - before.get("pt", 0) == 3000 and after["ct"] - before.get("ct", 0) == 20
+
+
+def test_a_purpose_overrides_the_global_budget_and_thinking_switch(monkeypatch):
+    values = {"llm.max_tokens": 32768, "llm.enable_thinking": True,
+              "llm.models.nl2sql.max_tokens": 4096, "llm.models.nl2sql.enable_thinking": False}
+    monkeypatch.setattr(llm, "get_config", lambda: SimpleNamespace(
+        get=lambda key, default=None: values.get(key, default),
+        llm_model_for=lambda purpose: "m", llm_model_override=lambda purpose: {},
+        openai_api_key="key", openai_base_url="http://example.invalid/v1"))
+    fast = llm.LLMClient(purpose="nl2sql")._default_kwargs()
+    deep = llm.LLMClient(purpose="agent")._default_kwargs()
+    assert (fast["max_tokens"], fast["extra_body"]) == (4096, {"enable_thinking": False})
+    assert (deep["max_tokens"], deep["extra_body"]) == (32768, {"enable_thinking": True})

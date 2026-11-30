@@ -20,13 +20,16 @@
 思考参数由 **`harness/llm.py LLMClient._default_kwargs()` 统一注入**，业务代码一律不传：
 
 ```
-优先级: 显式 kwargs > llm.models.<用途>.enable_thinking > llm.enable_thinking(全局) > True
-同时注入: llm.max_tokens (全局, 思考与正文共用预算)
+思考开关: 显式 kwargs > llm.models.<用途>.enable_thinking > llm.enable_thinking(全局) > True
+输出预算: 显式 kwargs > llm.models.<用途>.max_tokens > llm.max_tokens(全局, 思考与正文共用预算)
 ```
 
-- 流式 `stream()` 自动跳过思考块（`reasoning_content`），只产出正文 delta；
-- `tools/finance/report_meta_analysis.py` 不走 LLMClient（直连 SDK），用同源逻辑
-  `_thinking_kwargs()` 保持一致；
+- 小预算只能与关思考同时配置：思考模型会先把预算花在推理上，正文为空（见历史表 2026-09-03 一条）。
+  当前只有 `nl2sql` 这么做（关思考 + 4096，只出一条 SELECT）；
+- 流式 `stream()` 自动跳过思考块（`reasoning_content`），只产出正文 delta；两种流式调用都带
+  `stream_options.include_usage`，用量在流结束时计量（不带的话供应商不回 usage，token 记成 0）；
+- `analysis` 用途（文件名→机构/标的/行业/地区）2026-11-30 起同样走 LLMClient（`get_analysis_llm()`），
+  不再有绕过统一注入的直连调用；
 - **开思考的代价**：单篇深度提取 ~10s → ~90s，元数据分析 ~2s → ~15s。若某用途嫌慢，
   config 该用途加 `enable_thinking: false` 即可，无需改代码。
 
@@ -43,7 +46,7 @@ llm:
     agent:     {model: deepseek-v4.1-flash-1017}
     extract:   {model: deepseek-v4.1-flash-1017}
     analysis:  {model: deepseek-v4.1-flash-1017}
-    nl2sql:    {model: deepseek-v4.1-flash-1017, enable_thinking: false}
+    nl2sql:    {model: deepseek-v4.1-flash-1017, enable_thinking: false, max_tokens: 4096}
     vision:    {model: qwen3.8-omni-flash, enable_thinking: false}
     embedding: {model: text-embedding-v3}
 ```
@@ -53,7 +56,7 @@ llm:
 | `default` | 兜底，未指定用途的一切 | `LLMClient()` 直构 |
 | `agent` | 意图识别 L2、SQL 生成/解读、研报综合解读、扫描件解读 | `get_agent_llm()` |
 | `extract` | 研报长文本结构化 JSON 提取 | `get_extract_llm()` |
-| `analysis` | 文件名→机构/标的/行业/地区（LLM Analysis） | 直接读 `llm.models.analysis.model` |
+| `analysis` | 文件名→机构/标的/行业/地区（LLM Analysis） | `get_analysis_llm()` |
 | `nl2sql` | 自然语言转 SQL 快速路径 | `get_nl2sql_llm()` |
 | `vision` | 图片型 PDF 逐页 OCR、图片理解 | `get_vision_llm()` |
 
@@ -84,6 +87,9 @@ OpenAI SDK (dashscope compatible-mode)
 | qwen-flash 小模型元数据提取质量差（标的硬凑） | 模型能力 + prompt 规则弱 | 换回 deepseek-v4-flash + 规范化 prompt（词表约束），见 frontend/reports.md | ✅ 已修复 |
 | 模型名散落各处硬编码 | 初版直接写死 | purpose 路由体系（本档 1.3），代码零模型名 | ✅ 本轮 |
 | 英文原版研报提取出英文 core_view/key_points | prompt 未约束输出语言 | REPORT_EXTRACT_PROMPT / META prompt 显式「所有文本字段一律简体中文，英文必须翻译」 | ✅ 已修复 (2026-09-03) |
+| 用途级 `max_tokens` 不生效（config 里 nl2sql 的 4096 是死键，实际按 32768 发） | `_default_kwargs()` 只读全局 `llm.max_tokens` | 先读 `llm.models.<用途>.max_tokens`，再退回全局 | ✅ 已修复 (2026-11-30) |
+| 流式文本调用的 token 用量记成 0（研报抽取是用量大头） | `stream()` 没带 `stream_options.include_usage`，供应商不回 usage | 与 `stream_with_tools` 一致，默认带上 | ✅ 已修复 (2026-11-30) |
+| 文件名元数据分析直连 SDK、自带 `_thinking_kwargs()` | 绕过 LLMClient 的统一注入，用途配置改了它不跟 | 改走 `get_analysis_llm()` | ✅ 已修复 (2026-11-30) |
 
 ## 三、调用规范（新代码必读）
 
