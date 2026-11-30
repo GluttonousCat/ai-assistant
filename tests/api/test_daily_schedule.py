@@ -80,7 +80,7 @@ def test_unexpected_sync_failure_does_not_kill_the_schedule(monkeypatch):
         calls.append(True)
         if len(calls) == 1:
             raise RuntimeError("temporary source failure")
-        job._stop_event.set()
+        job._stop.set()
 
     job._catchup_if_missed = skip_catchup
     job._seconds_until = lambda target: 0
@@ -243,7 +243,7 @@ def test_retry_skips_a_pipeline_already_completed_by_another_process(monkeypatch
         pass
 
     def no_longer_missing(target):
-        job._stop_event.set()
+        job._stop.set()
         return False
 
     async def unexpected(**kwargs):

@@ -27,6 +27,7 @@ from core.logger import get_logger
 from core.observability import observed
 from tools.kline.calendar import is_trading_day
 from tools.market.refresh_clock import SHANGHAI as SHANGHAI, market_time as _market_time
+from workflows.runtime.scheduled_task import ScheduledTask, report_dead_task
 
 logger = get_logger(__name__)
 
@@ -87,15 +88,17 @@ def _run_intraday_15f_index(target: date) -> dict:
     return run(target)
 
 
-class DailySyncScheduler:
-    """Daily incremental-sync scheduler."""
+class DailySyncScheduler(ScheduledTask):
+    """Daily incremental-sync scheduler; the loop lifecycle comes from ScheduledTask."""
+
+    @property
+    def enabled(self) -> bool:
+        return bool(_cfg().get("schedule.enabled", True))
 
     def __init__(self):
-        self._task: Optional[asyncio.Task] = None
+        super().__init__("daily-sync")
         self._manual_task: Optional[asyncio.Task] = None
-        self._stop_event = asyncio.Event()
         self.last_run: Optional[datetime] = None
-        self.last_result: Optional[dict] = None
         self._run_lock = asyncio.Lock()
         self._retry_at: Optional[datetime] = None
         self._retry_count = 0
@@ -265,32 +268,32 @@ class DailySyncScheduler:
         # Check all market stages; a fresh daily MAX cannot hide stale minutes.
         await self._catchup_if_missed()
 
-        while not self._stop_event.is_set():
+        while not self._stop.is_set():
             next_run = self._next_run_time()
             wait = self._seconds_until(next_run)
             logger.info(f"下次增量同步: {next_run} (等待 {wait:.0f}s)")
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=wait)
+            if await self._wait(wait):
                 break
-            except asyncio.TimeoutError:
-                try:
-                    retry = self._retry_at is not None and next_run == self._retry_at
-                    self._retry_at = None
-                    if retry:
-                        expected = self._expected_latest_trade_date()
-                        if expected:
-                            await self._resume_market(expected)
+            try:
+                retry = self._retry_at is not None and next_run == self._retry_at
+                self._retry_at = None
+                if retry:
+                    expected = self._expected_latest_trade_date()
+                    if expected:
+                        await self._resume_market(expected)
                     else:
                         await self._run_sync()
-                except Exception:
-                    logger.exception("定时增量同步失败；保留调度任务")
-                    self._record_retry(
-                        self._expected_latest_trade_date(), {"status": "error"}
-                    )
+                else:
+                    await self._run_sync()
+            except Exception:
+                logger.exception("定时增量同步失败；保留调度任务")
+                self._record_retry(
+                    self._expected_latest_trade_date(), {"status": "error"}
+                )
 
     def status(self):
         return {
-            "running": self._task is not None and not self._task.done(),
+            "running": self.running,
             "last_run": self.last_run.isoformat() if self.last_run else None,
             "last_result": self.last_result,
             "next_run": self._next_run_time().isoformat(),
@@ -299,30 +302,16 @@ class DailySyncScheduler:
             "retry_count": self._retry_count,
         }
 
-    def start(self):
-        """Start the scheduler task."""
-        if self._task is None or self._task.done():
-            self._stop_event.clear()
-            self._task = asyncio.create_task(self._loop())
-            logger.info("每日增量调度器已启动")
-
-    async def stop(self):
-        """Stop the scheduler task."""
-        self._stop_event.set()
-        if self._task and not self._task.done():
-            try:
-                await asyncio.wait_for(self._task, timeout=5)
-            except asyncio.TimeoutError:
-                self._task.cancel()
-        logger.info("每日增量调度器已停止")
-
     async def trigger_now(self) -> dict:
         """Queue a background job; the admin HTTP request never fetches minutes."""
         if self._run_lock.locked() or (
             self._manual_task and not self._manual_task.done()
         ):
             return {"status": "busy"}
-        self._manual_task = asyncio.create_task(self._run_sync())
+        self._manual_task = asyncio.create_task(self._run_sync(), name="daily-sync-manual")
+        self._manual_task.add_done_callback(
+            lambda task: report_dead_task("手动行情更新", task)
+        )
         return {"status": "queued"}
 
 
