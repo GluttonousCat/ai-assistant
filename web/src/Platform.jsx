@@ -123,7 +123,7 @@ export default function Platform({ user, onLogout }) {
         {nav === 'chat' && <AgentChat />}
         {nav === 'market' && <StockDashboard key={user.username} user={user} />}
         {nav === 'quant' && <QuantDashboard />}
-        {nav === 'chain' && <ChainView />}
+        {nav === 'chain' && <ChainView canEdit={isAdmin} />}
         {nav === 'reports' && <Reports />}
         {nav === 'monitor' && isAdmin && <Monitor />}
         {nav === 'users' && isSuper && <UserAdmin />}

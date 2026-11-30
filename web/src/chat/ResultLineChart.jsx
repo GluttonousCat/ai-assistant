@@ -24,8 +24,8 @@ export default function LineChart({ spec }) {
         vertLines: { color: 'rgba(44,36,32,0.45)' },
         horzLines: { color: 'rgba(44,36,32,0.45)' },
       },
-      width: el.clientWidth,
-      height: 230,
+      // Follow the container: a sidebar collapse changes its width without a window resize.
+      autoSize: true,
       timeScale: { borderColor: '#2c2420' },
       rightPriceScale: { borderColor: '#2c2420' },
       crosshair: {
@@ -45,14 +45,7 @@ export default function LineChart({ spec }) {
       )
     }
     chart.timeScale().fitContent()
-    const onResize = () => {
-      if (ref.current) chart.applyOptions({ width: ref.current.clientWidth })
-    }
-    window.addEventListener('resize', onResize)
-    return () => {
-      window.removeEventListener('resize', onResize)
-      chart.remove()
-    }
+    return () => chart.remove()
   }, [key])
 
   const latest = spec.times[spec.times.length - 1]

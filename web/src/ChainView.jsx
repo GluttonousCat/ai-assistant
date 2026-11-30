@@ -125,7 +125,7 @@ function cls(v) { return v == null ? 'na' : v > 0 ? 'up' : 'down' }
 function fmtPct(v) { return v == null ? '—' : `${v > 0 ? '+' : ''}${v}%` }
 const TIER_CLS = { 强: 'strong', 中: 'mid', 弱: 'weak' }
 
-export default function ChainView() {
+export default function ChainView({ canEdit = false }) {
   const [chains, setChains] = useState([])
   const [active, setActive] = useState(null)
   const [data, setData] = useState(null)
@@ -139,12 +139,14 @@ export default function ChainView() {
   const aiRef = useRef(null)
 
   useEffect(() => {
-    platformApi.chains()
+    const controller = new AbortController()
+    platformApi.chains({ signal: controller.signal })
       .then((r) => {
         setChains(r.chains || [])
         if (r.chains?.length) setActive((a) => a || r.chains[0].chain_id)
       })
-      .catch((e) => setErr(e.message))
+      .catch((e) => { if (e.name !== 'AbortError') setErr(e.message) })
+    return () => controller.abort()
   }, [])
 
   function handleCreated(chainId) {
@@ -158,10 +160,13 @@ export default function ChainView() {
     if (!active) return
     stopAI()
     setLoading(true); setErr(''); setData(null); setAiText(''); setOpenNode(null)
-    platformApi.chainAnalysis(active)
+    // A slow analysis of the chain just left must not overwrite the one selected now.
+    const controller = new AbortController()
+    platformApi.chainAnalysis(active, undefined, { signal: controller.signal })
       .then(setData)
-      .catch((e) => setErr(e.message))
-      .finally(() => setLoading(false))
+      .catch((e) => { if (e.name !== 'AbortError') setErr(e.message) })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, refreshKey])
 
@@ -177,10 +182,12 @@ export default function ChainView() {
     if (!data || aiBusy) return
     stopAI()
     setAiText(''); setAiBusy(true)
-    const handle = platformApi.chatStreamRaw(`${data.chain.name}全景解读`, (ev) => {
-      if (ev.type === 'delta') setAiText((t) => t + ev.text)
-      else if (ev.type === 'error') setAiText((t) => t + `\n❌ ${ev.message}`)
-    })
+    // A new session per request: "regenerate" must not answer on top of the previous turn.
+    const handle = platformApi.agentStreamRaw(
+      `${data.chain.name}全景解读`, `chain-${active}-${Date.now()}`, (ev) => {
+        if (ev.type === 'delta') setAiText((t) => (ev.replace ? ev.text : t + ev.text))
+        else if (ev.type === 'error') setAiText((t) => `${t}\n❌ ${ev.message}`)
+      })
     aiRef.current = handle
     handle.promise
       .catch((e) => setAiText((t) => t + `\n❌ ${e.message}`))
@@ -223,7 +230,10 @@ export default function ChainView() {
             {data ? `基准 ${data.benchmark} · 120日窗口 · 市值加权` : ''}
           </span>
           <span className="spacer" />
-          <button className="btn ghost" onClick={() => setForgeOpen(true)}>＋ 新建链</button>
+          {/* Saving replaces a chain every account shares, so only administrators get the entry. */}
+          {canEdit && (
+            <button className="btn ghost" onClick={() => setForgeOpen(true)}>＋ 新建链</button>
+          )}
           <button className="btn ghost" onClick={() => setRefreshKey((k) => k + 1)} disabled={loading}>
             {loading ? '计算中…' : '刷新'}
           </button>

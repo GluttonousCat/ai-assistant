@@ -47,9 +47,9 @@ export const platformApi = {
     sseStream('/api/v1/agent/stream', { text, session_id: sessionId }, onEvent),
 
   // Chain page (beta_alpha): chain list + per-chain quant analysis (no LLM)
-  chains: () => request('GET', '/api/v1/chains'),
-  chainAnalysis: (chainId, node) =>
-    request('GET', `/api/v1/chains/${chainId}/analysis${node ? `?node=${encodeURIComponent(node)}` : ''}`),
+  chains: (options) => request('GET', '/api/v1/chains', undefined, options),
+  chainAnalysis: (chainId, node, options) =>
+    request('GET', `/api/v1/chains/${chainId}/analysis${node ? `?node=${encodeURIComponent(node)}` : ''}`, undefined, options),
   // Seed chain forging: SSE (stage data{yaml,report,chain_id} done); returns {promise, abort}
   forgeChainRaw: (theme, onEvent) => sseStream('/api/v1/chains/forge/stream', { theme }, onEvent),
   // Save seed chain (server-side structure validation)

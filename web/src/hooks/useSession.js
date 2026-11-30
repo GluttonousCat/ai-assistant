@@ -13,7 +13,9 @@ export default function useSession() {
       platformApi
         .me()
         .then((me) => setUser({ ...saved, ...me }))
-        .catch(() => auth.clear())
+        // An expired token is already cleared in lib/http.js; a short outage of the
+        // service or the database must not log the user out as well.
+        .catch(() => setUser(saved))
         .finally(() => setChecked(true))
     } else {
       setChecked(true)
