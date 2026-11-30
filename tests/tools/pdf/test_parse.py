@@ -101,6 +101,8 @@ def test_text_layer_fills_blocks_in_reading_order(tmp_path):
     assert [b["kind"] for b in later] == ["title", "text", "text", "table"]     # no header, no page number
     assert [b["text"] for b in first] == [f"{HEADER} 1", f"{TITLE} 1", _left(1), _right(1)] + ["\n".join(_rows(1))]
     assert all(b["source"] == "text_layer" for b in first)
+    assert all("cells" not in b for b in first[:4])                  # only a table block carries cells
+    assert first[4]["cells"] == [[f"单元格1{r}{c}" for c in range(3)] for r in range(3)] and first[4]["header_rows"] == 0
     assert (parsed.page_count, parsed.missing) == (3, 0)
     assert parsed.text.startswith(f"[[PDF_PAGE:1]]\n{HEADER} 1\n## {TITLE} 1\n{_left(1)}\n{_right(1)}\n[表格]\n单元格100")
     assert parsed.text.count("[[PDF_PAGE:") == 3 and "\n2\n" not in parsed.text and "\n3\n" not in parsed.text
@@ -162,6 +164,85 @@ def test_line_boxes_join_into_one_paragraph_and_the_box_around_them_is_dropped(t
     assert [b["text"] for b in blocks][:4] == [f"{HEADER} 1", f"{TITLE} 1", _left(1), _right(1)]
 
 
+def _row(page, label, values, rights=(200, 250, 300, 350), y=100, size=9):
+    page.insert_text((60, y), label, fontsize=size)
+    for value, right in zip(values, rights):
+        page.insert_text((right - fitz.get_text_length(value, fontsize=size), y), value, fontsize=size)
+
+
+def _table_of(path, box):
+    return parse_pdf(str(path), lambda image, zoom: [Region("table", 0.9, box)]).pages[0]["blocks"][0]
+
+
+def test_table_cells_come_from_the_words_so_a_rule_under_the_header_is_enough(tmp_path):
+    path = tmp_path / "summary.pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    _row(page, "Fiscal Year Ending", ["12/25", "12/26e", "12/27e", "12/28e"])
+    page.draw_line((55, 104), (355, 104))            # the common broker layout: ruled header, unruled body
+    _row(page, "EPS (US$)**", ["(0.25)", "0.08", "0.18", "0.32"], y=118)
+    _row(page, "Prior EPS (US$)**", ["-", "-", "-", "-"], y=132)
+    _row(page, "Revenue, net (US$ mn)", ["960", "1,462", "2,033", "2,410"], y=146)
+    doc.save(str(path))
+    doc.close()
+    table = _table_of(path, (50, 90, 360, 152))
+    assert table["cells"] == [
+        ["Fiscal Year Ending", "12/25", "12/26e", "12/27e", "12/28e"],
+        ["EPS (US$)**", "(0.25)", "0.08", "0.18", "0.32"],
+        ["Prior EPS (US$)**", "-", "-", "-", "-"],
+        ["Revenue, net (US$ mn)", "960", "1,462", "2,033", "2,410"]]
+    assert (table["header_rows"], table["source"]) == (1, "text_layer")
+
+
+def test_a_table_laid_out_sideways_keeps_its_years_as_rows(tmp_path):
+    path = tmp_path / "sideways.pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    for x, label in ((60, "Year to"), (200, "Net Profit"), (290, "Diluted EPS")):
+        page.insert_text((x, 100), label, fontsize=9)
+    for x, label in ((60, "31 Dec"), (200, "(RmbM)"), (290, "(Rmb)")):
+        page.insert_text((x, 112), label, fontsize=9)
+    _row(page, "2024A", ["183", "0.868"], rights=(250, 340), y=126)
+    _row(page, "2025E", ["-252", "-0.930"], rights=(250, 340), y=140)
+    doc.save(str(path))
+    doc.close()
+    table = _table_of(path, (50, 90, 360, 146))
+    assert table["cells"] == [["Year to", "Net Profit", "Diluted EPS"], ["31 Dec", "(RmbM)", "(Rmb)"],
+                              ["2024A", "183", "0.868"], ["2025E", "-252", "-0.930"]]
+    assert table["header_rows"] == 2
+
+
+def test_numbers_inside_a_label_stay_with_it_and_a_key_value_box_has_no_header(tmp_path):
+    path = tmp_path / "box.pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    for step, (label, value) in enumerate((("Stock Rating", "Overweight"), ("Shr price, close (Nov 24, 2026)", "HK$30.14"),
+                                           ("Up/downside to price target (%)", "192"))):
+        page.insert_text((60, 100 + 8 * step), label, fontsize=9)
+        page.insert_text((260, 100 + 8 * step), value, fontsize=9)
+    doc.save(str(path))
+    doc.close()
+    table = _table_of(path, (50, 90, 320, 120))
+    assert table["cells"] == [["Stock Rating", "Overweight"], ["Shr price, close (Nov 24, 2026)", "HK$30.14"],
+                              ["Up/downside to price target (%)", "192"]]
+    assert table["header_rows"] == 0
+
+
+def test_a_currency_sign_printed_apart_from_its_number_stays_with_it(tmp_path):
+    path = tmp_path / "sign.pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    _row(page, "Fiscal Year Ending", ["12/25", "12/26e"], rights=(212, 250))
+    page.insert_text((60, 118), "Cash", fontsize=9)
+    page.insert_text((172, 118), "$", fontsize=9)          # a sign of its own, a little apart from its number
+    page.insert_text((181, 118), "2,350.0", fontsize=9)
+    page.insert_text((221, 118), "2,376.2", fontsize=9)
+    doc.save(str(path))
+    doc.close()
+    table = _table_of(path, (50, 90, 270, 124))
+    assert table["cells"] == [["Fiscal Year Ending", "12/25", "12/26e"], ["Cash", "$ 2,350.0", "2,376.2"]]
+
+
 def test_words_form_table_rows_where_no_grid_is_drawn(tmp_path):
     path = tmp_path / "plain.pdf"
     doc = fitz.open()
@@ -198,6 +279,8 @@ def test_readers_fill_the_blocks_of_a_scan(tmp_path):
         ["header", "title", "text", "table", "image", "table_footnote"], ["title", "text", "table", "image", "table_footnote"]]
     assert [(b["kind"], b["source"]) for b in parsed.pages[1]["blocks"]] == [
         ("title", "vision"), ("text", "vision"), ("table", "vision"), ("image", "vision"), ("table_footnote", "vision")]
+    table = parsed.pages[1]["blocks"][2]
+    assert (table["cells"], table["header_rows"]) == ([["Year", "Revenue"], ["2025", "100"]], 1)   # as the reader gave it
     assert [b["text"] for b in parsed.pages[1]["blocks"]] == [
         "Title of the note", "Body paragraph.", "Year | Revenue\n2025 | 100",
         "[图表]\n[图表解读｜模型读图]\n图表类型：柱状图\n标题：营收", "Source: example"]

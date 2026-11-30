@@ -12,6 +12,7 @@ import io
 import re
 import statistics
 from collections import Counter
+from itertools import combinations
 from dataclasses import asdict, dataclass, replace
 
 from PIL import Image, ImageDraw, ImageFont
@@ -19,7 +20,7 @@ from PIL import Image, ImageDraw, ImageFont
 from core.logger import get_logger
 from core.offpeak import OffPeakEnded
 from tools.pdf.layout import FURNITURE, Region, reading_order
-from tools.pdf.text import FITZ_LOCK, TABLE_LOCK
+from tools.pdf.text import FITZ_LOCK
 
 logger = get_logger(__name__)
 
@@ -38,6 +39,14 @@ FIGURE = ("image", "image_block")
 _BULLET = re.compile(r"^\s*(?:[■●◆▪◦‣•·]|[–—-]\s|\d{1,2}[.)]\s|[（(]\d{1,2}[)）])")
 _PAGE_NUMBER = re.compile(r"^\s*(?:page\s*)?[0-9ivxlcdm]{1,7}(?:\s*(?:of|/)\s*[0-9]{1,4})?\s*$", re.I)
 _NUMBERED = re.compile(r"【(\d+)】")
+# What counts as one number in a table cell, a cell that holds nothing, a bare year, a footnote mark.
+_NUMBER_CELL = re.compile(r"[(\[]?[$€£¥]?[+\-–]?\d[\d,]*(?:\.\d+)?%?x?[)\]]?")
+_PLACEHOLDER = re.compile(r"n\.?a\.?|nm|-+|–", re.I)
+_YEAR = re.compile(r"(?:19|20)\d\d")
+_MARKER = re.compile(r"[*†‡§¶^0-9]{1,2}")
+# Signs and units that PDFs sometimes print as words apart from their number.
+_CURRENCY = re.compile(r"[$€£¥]+|(?:US|HK|Rmb|CNY|USD|RMB|S$|A$|NT$|SGD)?\$")
+_UNIT = re.compile(r"%|x|pp|bps|mn|bn|%\)|x\)|mn\)|bn\)", re.I)
 UNREAD = {"text": "正文", "list": "正文", "title": "标题", "table": "表格"}
 
 
@@ -51,6 +60,8 @@ class Block:
     text: str = ""
     source: str = "text_layer"   # text_layer / vision
     missing: bool = False        # a reader failed on it; its text is only a notice of that
+    cells: list | None = None    # rows of a table block; text is the same rows joined by " | "
+    header_rows: int = 0         # leading rows of a table that hold labels, not quantities
 
 
 @dataclass
@@ -107,7 +118,7 @@ def parse_pdf(path, detect, *, readers=None, done=(), on_page=None) -> Parsed | 
         _fill(work, readers)
         _unrepeat(work)
         parsed.pages.append({"page": number + 1,
-                             "blocks": [asdict(b) for b in work["blocks"] if b.text or b.missing]})
+                             "blocks": [_json(b) for b in work["blocks"] if b.text or b.missing]})
         if on_page:
             on_page(parsed.pages[-1])
     parsed.missing = sum(block["missing"] for page in parsed.pages for block in page["blocks"])
@@ -139,7 +150,8 @@ def _page(page, regions, repeated, stamps, textless) -> dict:
             continue                         # a box of missed lines that a real block took over
         block, queued = Block(region.kind, region.box, region.score), False
         if region.kind == "table":
-            block.text = _table(page, region.box)
+            block.cells, block.header_rows = _table(page, region.box, stamps)
+            block.text = "\n".join(" | ".join(row) for row in block.cells)
             queued = not block.text
             if queued:
                 result["tables"].append((block, _crop(page, region.box)))
@@ -190,6 +202,8 @@ def _fill(work: dict, readers: dict) -> None:
     for block, crop in work["tables"]:
         answer = _read(readers.get("table"), crop)
         block.text = _table_text(answer or "")
+        block.cells = [line.split(" | ") for line in block.text.splitlines()]
+        block.header_rows = int(len(block.cells) > 1)
         _settle(block, answer is None)
     for block, crop in work["figures"]:
         text = _read(readers.get("figure"), crop)
@@ -430,47 +444,182 @@ def _prose(kind, lines) -> str:
     return out.strip()
 
 
-def _table(page, box) -> str:
-    """Rows of a table region from the text layer: PyMuPDF cells where a grid is found,
-    else lines of words cut into cells at the wide gaps. '' when the region has no text."""
+def _json(block: Block) -> dict:
+    data = asdict(block)
+    if block.cells is None:
+        del data["cells"], data["header_rows"]
+    return data
+
+
+def _table(page, box, stamps) -> tuple[list[list[str]], int]:
+    """A table region as rows of cells, and how many of its leading rows are header rows.
+
+    The cells come from where the text layer puts its words, not from the rules PyMuPDF
+    finds: a broker table often has rules under its header and none under its body, and a
+    grid read from the rules keeps a fraction of the table. Words on one baseline form a
+    row; numbers that share a right edge and labels that share a left edge form a column.
+    Header rows take no part in finding the columns, so a label spanning several columns
+    cannot fuse them; they lend their labels to the nearest column instead. Every word of
+    the region lands in a cell, so nothing the detector framed as a table is swallowed."""
     import fitz
 
     clip = fitz.Rect(box)
-    with TABLE_LOCK:
-        try:
-            found = page.find_tables(clip=clip).tables
-        except Exception as e:  # noqa: BLE001
-            logger.debug("PDF 第 %s 页表格识别失败: %s", page.number + 1, e)
-            found = []
-    best = max(found, key=lambda t: (fitz.Rect(t.bbox) & clip).get_area(), default=None)
-    if best is not None and best.col_count > 1:
-        rows = [[" ".join((cell or "").split()) for cell in row] for row in best.extract()]
-        return "\n".join(" | ".join(row) for row in rows if any(row))
-    words = sorted((w for w in page.get_text("words", clip=clip)
-                    if clip.contains(((w[0] + w[2]) / 2, (w[1] + w[3]) / 2))), key=lambda w: (w[1], w[0]))
+    words = [w for w in page.get_text("words", clip=clip)
+             if clip.contains(((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) and not _keys(w[:4], w[4]) & stamps]
     if not words:
-        return ""
+        return [], 0
+    words.sort(key=lambda w: ((w[1] + w[3]) / 2, w[0]))
     height = statistics.median(w[3] - w[1] for w in words)
-    widths = [(w[2] - w[0]) / len(w[4]) for w in words if len(w[4]) > 1]
-    cut = max(6.0, 1.6 * (statistics.median(widths) if widths else 4.0))
-    rows, row, top = [], [], words[0][1]
+    lines, top = [], None
     for word in words:
-        if row and word[1] - top > 0.6 * height:
-            rows.append(row)
-            row, top = [], word[1]
-        row.append(word)
-    rows.append(row)
-    out = []
-    for row in rows:
-        cells, previous = [], None
-        for word in row:
-            if not cells or word[0] - previous[2] > cut:
-                cells.append(word[4])
+        middle = (word[1] + word[3]) / 2
+        if top is None or middle - top > 0.5 * height:
+            lines.append([])
+            top = middle
+        lines[-1].append(word)
+    heights = [statistics.median(w[3] - w[1] for w in line) for line in lines]
+    rows = [_cells(line, size) for line, size in zip(lines, heights)]
+    # Rows of labels stand above the first row of quantities; a box of label-and-value rows
+    # has no such row and no header.
+    first = next((index for index, cells in enumerate(rows) if _data_row(cells, heights[index])), len(rows))
+    header = min(first, 3) if first < len(rows) else 0
+
+    groups, owner = [], {}
+    for index, cells in enumerate(rows):
+        if index < header:
+            continue
+        for cell in cells:
+            edge = cell["x1"] if cell["number"] else cell["x0"]
+            near = [g for g in groups if abs(g["edge"] - edge) <= 2.5 and index not in g["rows"]]
+            if near:
+                group = min(near, key=lambda g: abs(g["edge"] - edge))
             else:
-                cells[-1] += " " + word[4]
-            previous = word
-        out.append(" | ".join(cells))
-    return "\n".join(out)
+                group = {"edge": edge, "x0": cell["x0"], "x1": cell["x1"], "rows": set()}
+                groups.append(group)
+            group["rows"].add(index)
+            group["x0"], group["x1"] = min(group["x0"], cell["x0"]), max(group["x1"], cell["x1"])
+            owner[id(cell)] = group
+    for index in range(header, len(rows)):
+        folded = _fold_labels(rows[index], owner, heights[index])
+        owner = {cell: group for cell, group in owner.items()
+                 if not any(cell is dropped for dropped in rows[index] if all(dropped is not kept for kept in folded))}
+        rows[index] = folded
+    live = {id(group) for group in owner.values()}
+    groups = [group for group in groups if id(group) in live]
+    # Two columns that never share a row and cover the same stretch of paper are one column
+    # seen twice, as years written 2024 and 2025E in the stub of a table laid out sideways.
+    joined = True
+    while joined:
+        joined = False
+        for first_group, second in combinations(groups, 2):
+            if first_group["rows"] & second["rows"]:
+                continue
+            overlap = min(first_group["x1"], second["x1"]) - max(first_group["x0"], second["x0"])
+            if overlap >= 0.6 * min(first_group["x1"] - first_group["x0"], second["x1"] - second["x0"]):
+                first_group.update(rows=first_group["rows"] | second["rows"], x0=min(first_group["x0"], second["x0"]),
+                                   x1=max(first_group["x1"], second["x1"]))
+                groups.remove(second)
+                owner = {cell: first_group if group is second else group for cell, group in owner.items()}
+                joined = True
+                break
+    columns = sorted(groups, key=lambda g: (g["x0"], g["x1"]))
+    seat = {id(group): number for number, group in enumerate(columns)}
+    table = [[""] * len(columns) for _ in rows]
+    for index, cells in enumerate(rows):
+        for cell in cells:
+            if index < header:
+                number = min(range(len(columns)),
+                             key=lambda n: (_gap(cell, columns[n]), abs(_middle(cell) - _middle(columns[n]))))
+            else:
+                number = seat[id(owner[id(cell)])]
+            table[index][number] = (table[index][number] + " " + cell["text"]).strip()
+    table = [row for row in table if any(row)]
+    used = [number for number in range(len(columns)) if any(row[number] for row in table)]
+    return [[row[number] for number in used] for row in table], header if len(table) > 1 else 0
+
+
+def _fold_labels(cells, owner, height) -> list:
+    """Put back the numbers that are part of a label, as the 24 and 2026 of '(Nov 24, 2026)':
+    a number found in this row alone, set as close to a run of words as its other words."""
+    kept = []
+    for position, cell in enumerate(cells):
+        left = kept[-1] if kept else None
+        right = next((c for c in cells[position + 1:] if not c["number"]), None)
+        if cell["number"] and len(owner[id(cell)]["rows"]) == 1:
+            close = left is not None and not left["number"] and cell["x0"] - left["x1"] <= 0.35 * height
+            opens = left is not None and left["text"].endswith(("(", ",", ";", ":"))
+            many = left is not None and len(left["text"].split()) >= 2
+            joined = right is not None and right["x0"] - cell["x1"] <= 0.35 * height
+            if close and (opens or many):
+                left.update(text=f'{left["text"]} {cell["text"]}', x1=cell["x1"])
+                continue
+            if joined and not close:
+                right.update(text=f'{cell["text"]} {right["text"]}', x0=cell["x0"])
+                continue
+        kept.append(cell)
+    return kept
+
+
+def _cells(line, height) -> list:
+    """The cells of one table row: every number on its own, words that sit close together as one label."""
+    words = sorted(line, key=lambda w: w[0])
+    cells, run, mark = [], None, ""
+    for position, word in enumerate(words):
+        x0, y0, x1, y1, text = word[:5]
+        following = words[position + 1] if position + 1 < len(words) else None
+        text = _space(text)
+        # A currency sign printed as a word of its own opens the number after it; a unit
+        # printed as a word of its own closes the number before it. Neither is a column.
+        if cells and cells[-1] is not run and cells[-1]["number"] and _UNIT.fullmatch(text) and x0 - cells[-1]["x1"] <= 0.6 * height:
+            cells[-1].update(text=cells[-1]["text"] + text, x1=x1)
+            continue
+        ahead = following is not None and following[0] - x1 <= height
+        if (_CURRENCY.fullmatch(text) and ahead
+                and (_NUMBER_CELL.fullmatch(_space(following[4])) or _PLACEHOLDER.fullmatch(_space(following[4])))):
+            mark = f"{mark} {text}".strip()
+            continue
+        # A footnote mark is a symbol, or a digit printed smaller than the row's other words.
+        if _MARKER.fullmatch(text) and (not text.isdigit() or y1 - y0 < 0.85 * height):
+            if following is not None and following[0] - x1 <= 1.5:
+                mark = f"{mark} {text}".strip()        # it opens the cell that follows
+            elif cells or run:
+                (run or cells[-1])["text"] += " " + text   # it closes the cell before
+            continue
+        text = f"{mark} {text}".strip()
+        mark = ""
+        if _NUMBER_CELL.fullmatch(text) or _PLACEHOLDER.fullmatch(text):
+            if run:
+                cells.append(run)
+                run = None
+            cells.append({"number": True, "x0": x0, "x1": x1, "text": text})
+        elif run and x0 - run["x1"] <= 0.35 * height:
+            run.update(text=f'{run["text"]} {text}', x1=x1)
+        else:
+            if run:
+                cells.append(run)
+            run = {"number": False, "x0": x0, "x1": x1, "text": text}
+    if run:
+        cells.append(run)
+    return cells
+
+
+def _data_row(cells, height) -> bool:
+    """A row of quantities rather than labels: bare years are labels, as in a header, and so
+    is a number set inside a label, as the 24 of '(Nov 24, 2026)'."""
+    quantities = 0
+    for position, cell in enumerate(cells):
+        left = cells[position - 1] if position else None
+        in_label = left is not None and not left["number"] and cell["x0"] - left["x1"] <= 0.35 * height
+        quantities += cell["number"] and not _YEAR.fullmatch(cell["text"]) and not in_label
+    return quantities >= 2
+
+
+def _gap(a, b) -> float:
+    return max(0.0, a["x0"] - b["x1"], b["x0"] - a["x1"])
+
+
+def _middle(a) -> float:
+    return (a["x0"] + a["x1"]) / 2
 
 
 def _table_text(text) -> str:
