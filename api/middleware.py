@@ -3,10 +3,12 @@
 Global auth middleware
 
 Rules:
-- Login-free whitelist: /api/auth/login, /api/auth/register, /health, /, /docs*, /openapi.json,
-  static assets (/assets/*, /login, /favicon*)
+- Login-free whitelist: /api/auth/login, /api/auth/register, /health, /
+  and static assets (/assets/*, /login, /favicon*)
 - All other /api/* paths and WebSocket upgrade requests must carry a valid Bearer token
 - Non-API paths (frontend pages) pass through; the frontend router redirects to the login page
+- /docs and /openapi.json never start with /api, so they bypass this middleware entirely;
+  they are turned off at FastAPI construction instead (app.py, app.docs_enabled)
 """
 from __future__ import annotations
 
@@ -23,7 +25,6 @@ logger = get_logger(__name__)
 # Login-free paths, matched exactly or by prefix
 OPEN_PATHS = {
     "/", "/health", "/login", "/favicon.ico",
-    "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc",
     "/api/auth/login", "/api/auth/register",
 }
 OPEN_PREFIXES = ("/assets/",)

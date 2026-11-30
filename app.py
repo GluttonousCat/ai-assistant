@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from core.config import get_config
 from workflows.runtime.lifecycle import lifespan
 from api.middleware import AuthMiddleware
 from api import router
@@ -20,11 +21,19 @@ from api.auth_api import auth_router
 from api.reports_api import reports_router
 from api.monitor_api import monitor_router
 
+# Interactive docs and the OpenAPI schema are off by default: they hand out every
+# route, parameter schema and default without a login. Set app.docs_enabled in
+# config.yaml when working on the API locally.
+_docs_enabled = bool(get_config().get("app.docs_enabled", False))
+
 app = FastAPI(
     title="ai-assistant",
     description="智能财务助手 - 知识星球爬虫 + Tushare数据分析 + Agent ChatBI",
     version="2.0.0",
     lifespan=lifespan,
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
 )
 
 app.add_middleware(AuthMiddleware)

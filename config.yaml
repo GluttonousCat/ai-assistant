@@ -3,6 +3,7 @@ app:
   version: 2.0.0
   host: 127.0.0.1
   port: 9001
+  docs_enabled: false          # Serve /docs, /redoc and /openapi.json; keep off in normal use
 
 # Per-purpose model settings.
 llm:
