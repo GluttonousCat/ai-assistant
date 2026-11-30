@@ -25,7 +25,7 @@ dependencies = [
     "pymilvus>=2.4.0",
     "tushare>=1.4.0",
     "akshare>=1.12.0",
-    "chinese-calendar>=1.10.0",
+    "chinese-calendar>=1.12.0",  # holiday data ends with the release year; upgrades yearly
 
     # PDF 工具层 (tools/pdf: 文本提取/渲染/表格)
     "pymupdf>=1.24.0",
