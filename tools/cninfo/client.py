@@ -161,7 +161,7 @@ class CninfoClient:
                     logger.warning(f"cninfo 下载非 PDF 内容: {adjunct_url}")
                     tmp.unlink(missing_ok=True)
                     return False, 0
-                tmp.rename(dest)
+                tmp.replace(dest)   # Windows rename refuses an existing target, so --force could never succeed
                 if attempt > 1:
                     logger.info(f"PDF 续传完成 ({attempt} 次): {dest.name} "
                                 f"({size / 1e6:.1f}MB)")
