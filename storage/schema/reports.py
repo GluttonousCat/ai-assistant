@@ -81,7 +81,7 @@ COMMENT ON TABLE fin.report_meta_merged IS '去重合并删除留痕: 已删条�
 # report by report_duplicates._delete_row, like report_forecast.
 DDL_REPORT_PARSE = """
 CREATE TABLE IF NOT EXISTS fin.report_parse (
-    report_id    INTEGER NOT NULL REFERENCES fin.report_meta(report_id),
+    report_id    INTEGER PRIMARY KEY REFERENCES fin.report_meta(report_id),
     parser       VARCHAR(32),              -- layout detector that produced the blocks
     version      INTEGER,                  -- version of the block-building logic; another one means the parse is stale
     file_size    BIGINT,                   -- parsed file size; another size means the parse is stale
@@ -93,12 +93,14 @@ CREATE TABLE IF NOT EXISTS fin.report_parse (
 COMMENT ON TABLE fin.report_parse IS '研报文件版面解析结果(按页按块)';
 """
 
-# The table first shipped with parse_json as TEXT and without a version (2026-11-29); both were
-# corrected the next day. init_report_schema only creates a missing table, so an existing one is
-# brought up to date here.
+# The table first shipped on 2026-11-29 with parse_json as TEXT, without a version and without
+# a primary key on report_id, so a parse could not be replaced (ON CONFLICT needs the key). All
+# three were corrected the next day. init_report_schema only creates a missing table, so an
+# existing one is brought up to date here.
 DDL_REPORT_PARSE_UPGRADES = (
     "ALTER TABLE fin.report_parse ADD COLUMN IF NOT EXISTS version INTEGER",
     "ALTER TABLE fin.report_parse ALTER COLUMN parse_json TYPE jsonb USING parse_json::jsonb",
+    "ALTER TABLE fin.report_parse ADD PRIMARY KEY (report_id)",
 )
 
 # Structured document of a report (report structure v1.0): what the model read out of the parsed
@@ -180,6 +182,10 @@ def ensure_report_parse_schema() -> None:
                 cur.execute(DDL_REPORT_PARSE_UPGRADES[0])
             if shape.get("parse_json") == "text":
                 cur.execute(DDL_REPORT_PARSE_UPGRADES[1])
+            cur.execute("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid "
+                        "WHERE c.oid = 'fin.report_parse'::regclass AND i.indisprimary")
+            if cur.fetchone() is None:
+                cur.execute(DDL_REPORT_PARSE_UPGRADES[2])
         _report_parse_ensured = True
 
 
