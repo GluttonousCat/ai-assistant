@@ -239,13 +239,11 @@ export default function Reports() {
   }
 
   useEffect(() => { load(1) }, [analysis, market]) // eslint-disable-line
-  useEffect(() => { window._reportsReload = () => reloadList.current?.() }, [])
   useEffect(() => () => {
     listRequest.current?.abort()
     detailRequest.current?.abort()
     aiAbortRef.current?.()
     aiAbortRef.current = null
-    delete window._reportsReload
   }, [])
 
   const pages = Math.max(1, Math.ceil(total / pageSize))

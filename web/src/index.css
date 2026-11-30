@@ -8,8 +8,13 @@
   --accent: #ad5e48;
   --accent-soft: #d99178;
   --accent-deep: #7f3e2c;
-  --up: #f43f5e;      /* A股红涨 */
+  --up: #f43f5e;      /* A股红涨 (对话页) */
   --down: #10b981;    /* 绿跌 */
+  /* 各页面的涨跌色系: 行情页 / 涨停复盘 / 量化页. 画布与 SVG 图表取不到变量,
+     它们文件里的同值字面量改色时要一并改。 */
+  --mkt-up: #e87768;  --mkt-down: #55ad92;
+  --limit-up: #f09484;  --limit-down: #79b6a0;
+  --quant-up: #e58a79;  --quant-down: #74b599;
   --gold: #f5b942;
   --purple: #b08968;
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.4);

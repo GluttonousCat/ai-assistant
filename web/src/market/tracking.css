@@ -38,8 +38,8 @@
 .tracking-state.entry { color:#dfb671; border-color:#685130; }
 .tracking-score { display:block; font-size:10px; color:#ad9c7d; margin-top:7px; }
 .tracking-muted { color:#80796d; font-size:10px; }
-.signal-tracking .positive { color:#e87768; }
-.signal-tracking .negative { color:#55ad92; }
+.signal-tracking .positive { color: var(--mkt-up); }
+.signal-tracking .negative { color: var(--mkt-down); }
 .tracking-table svg { display:block; }
 .tracking-chart-panel { background:#111110; border:1px solid #3d3325; border-radius:10px; padding:22px; margin-top:20px; }
 .tracking-chart-panel > header { display:flex; align-items:center; justify-content:space-between; gap:16px; }

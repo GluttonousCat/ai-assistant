@@ -14,8 +14,8 @@ button.limit-total { cursor: pointer; }
 .limit-total strong { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; font-size: clamp(19px, 2.2vw, 29px); line-height: 1.15; font-variant-numeric: tabular-nums; }
 .limit-total em, .limit-total i { font-style: normal; }
 .limit-total i { font-size: .65em; color: #938477; }
-.limit-board .limit-rise, .limit-total-up strong { color: #f09484; }
-.limit-board .limit-fall, .limit-total-down strong { color: #79b6a0; }
+.limit-board .limit-rise, .limit-total-up strong { color: var(--limit-up); }
+.limit-board .limit-fall, .limit-total-down strong { color: var(--limit-down); }
 .limit-total-broken strong { color: #e1b273; }
 .limit-history, .limit-detail { min-width: 0; overflow: hidden; background: var(--limit-surface); border: 1px solid var(--limit-line); border-radius: 10px; }
 .limit-history { padding: 13px 16px 10px; }

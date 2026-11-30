@@ -7,40 +7,6 @@ export function preferredRun(items) {
     || allowed[0]
 }
 
-const marketNames = {
-  baseline: '442基准', fast: '指数短线修复', trend: '指数趋势修复',
-  trend_entry_only: '指数仅过滤首仓', both: '两指数趋势共振',
-  avoid_down: '两指数共弱暂停', daily: '指数日级环境',
-  trend_relative: '指数趋势与相对强弱', daily_relative: '指数日级与相对强弱',
-  soft_only: '市场共跌软离场观察', trend_soft: '趋势过滤与软离场观察',
-  trend_relative_soft: '趋势与抗跌观察', daily_relative_soft: '日级与抗跌观察',
-}
-
-export function marketResearchLabel(run) {
-  if (run.diagnostics?.research_kind === 'online_market') {
-    const variant = run.diagnostics.research_variant || ''
-    const match = variant.match(/^risk([\d.]+)_(442|532)_protect([\d.]+)/)
-    return (match ? `相对强弱学习 · 风险${match[1]}% · ${match[2]} · ${match[3]}%保护` : '旧3%风险对照')
-      + (variant.endsWith('__cost_stress') ? ' · 双倍滑点' : '')
-  }
-  if (!run.diagnostics?.research_kind?.startsWith('market_')) return null
-  const variant = run.diagnostics.research_variant || ''
-  const name = variant.replace(/__cost_stress$/, '')
-  const stress = variant.endsWith('__cost_stress') ? ' · 双倍滑点' : ''
-  if (marketNames[name]) return marketNames[name] + stress
-  const words = { any: '原始确认', hold: '收盘保持', plain: '原排序', relative: '相对强势',
-    support: '结构距离排序', blended: '综合排序', quick: '3/5%止盈', protect: '5/8%止盈·3%保护',
-    runner: '8/13%止盈', normal: '原加仓节奏', early: '提前加仓', ext1: '距M13≤1ATR', 'ext2.5': '距M13≤2.5ATR' }
-  const label = (part) => {
-    if (part === 'patience0') return '不启用M21软离场'
-    if (/^patience\d+$/.test(part)) return `M21软离场最少持有${part.slice(8)}日`
-    if (part === 'profit5') return '5/8%止盈'
-    if (part === 'profit8') return '8/13%止盈'
-    return words[part] || (/^\d+$/.test(part) ? `${part}日` : part)
-  }
-  return name.split('_').map(label).join(' · ') + stress
-}
-
 export function marketPolicyText(policy) {
   if (!policy) return ''
   const modes = { none: '保留60F个股机会', any_fast: '至少一指数短线修复', any_trend: '至少一指数趋势修复',

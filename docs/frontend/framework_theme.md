@@ -79,8 +79,12 @@ hash 路由（`window.location.hash`）：`#chat`（默认）→ 智能对话；
 | `--accent` | `#ad5e48` | **暗棕主色**（按钮/选中态/主强调） |
 | `--accent-soft` | `#d99178` | 亮棕（hover/高亮文字/导航选中） |
 | `--accent-deep` | `#7f3e2c` | 深棕（背景色块） |
-| `--up` / `--down` | `#e05d47` / `#4e9a7a` | A 股红涨/绿跌（调向棕色系） |
-| `--gold` | `#d9a066` | 金色（分数/上沿） |
+| `--up` / `--down` | `#f43f5e` / `#10b981` | 对话页的红涨/绿跌 |
+| `--mkt-up` / `--mkt-down` | `#e87768` / `#55ad92` | 行情页（信号跟踪表、走势图）的涨跌色 |
+| `--limit-up` / `--limit-down` | `#f09484` / `#79b6a0` | 涨停复盘的涨跌色 |
+| `--quant-up` / `--quant-down` | `#e58a79` / `#74b599` | 量化页的盈亏色 |
+| `--gold` | `#f5b942` | 金色（分数/上沿） |
+| `--purple` | `#b08968` | 底部反转标记等次要强调色 |
 
 ### 3.2 落地范围
 
@@ -89,7 +93,8 @@ hash 路由（`window.location.hash`）：`#chat`（默认）→ 智能对话；
 - 侧边栏：`#141010 → #0a0a0a` 渐变底，导航选中态棕底亮棕字，头像 `#ad5e48 → #7f3e2c` 渐变
 - 登录页背景光晕：棕色 radial-gradient
 - 全部徽章（状态/市场/涨跌）从蓝/紫系改棕色系
-- 全站通过 `var(--accent)` 等变量引用，后续换色只改 `:root` 一处
+- 全站通过 `var(--accent)` 等变量引用，后续换主色只改 `:root` 一处。涨跌色按页面分三组变量（见 3.1），样式表只引用变量；
+  画布与 SVG 图表（`market/TrendChart.jsx`、`market/SignalTracking.jsx`、`chat/ResultChart.jsx`）里是同值的字面量，改色时要一并改
 
 ### 3.3 全站页面适配
 

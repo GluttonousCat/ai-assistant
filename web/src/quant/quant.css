@@ -27,8 +27,8 @@
 .quant-cards span { display: block; font-size: 11px; color: #a39585; }
 .quant-cards strong { display: block; margin: 12px 0 9px; font-size: 27px; font-weight: 500; }
 .quant-cards small { color: #8f8070; font-size: 10px; }
-.quant-page .quant-gain { color: #e58a79; }
-.quant-page .quant-loss { color: #74b599; }
+.quant-page .quant-gain { color: var(--quant-up); }
+.quant-page .quant-loss { color: var(--quant-down); }
 .quant-chart { width: 100%; min-height: 340px; }
 .quant-chart-legend { display: flex; justify-content: center; gap: 20px; color: #dfb671; font-size: 11px; margin-top: 14px; }
 .quant-chart-legend span:nth-child(2) { color: #8da3c9; }.quant-chart-legend span:nth-child(3) { color: #85a58c; }
