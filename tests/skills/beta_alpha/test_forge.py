@@ -62,3 +62,28 @@ def test_generic_bare_keyword_rejected():
 def test_non_mapping_rejected():
     ok, errors = validate_chain_dict(["not", "a", "dict"])
     assert not ok and errors
+
+
+def test_the_retry_carries_the_spec_the_draft_and_what_was_wrong_with_it(monkeypatch):
+    import yaml
+
+    from skills.beta_alpha import forge
+
+    prompts = []
+    draft = ("chain_id: Bad-ID\nname: 探针链\nnodes:\n"
+             "  - {id: node_a, name: 环节A, keywords: [整机]}\nedges: []\n")
+
+    class LLM:
+        def invoke(self, prompt):
+            prompts.append(prompt)
+            return draft if len(prompts) == 1 else yaml.safe_dump(_ok_chain(), allow_unicode=True)
+
+    monkeypatch.setattr(forge, "_corpus_sample_text", lambda: "CORPUS-SAMPLE")
+    monkeypatch.setattr(forge, "keyword_hit_report", lambda chain: {"nodes": []})
+    result = forge.forge_chain("光模块", llm=LLM())
+    assert result["chain"]["chain_id"] == "probe_chain" and result["rounds"] == 1
+    first, retry = prompts
+    assert retry.startswith(first)                    # the spec again, not an error list on its own
+    assert "主题: 光模块" in retry
+    assert draft in retry                             # the draft to repair
+    assert "nodes 至少 3 个环节" in retry              # and what was wrong with it

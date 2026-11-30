@@ -199,20 +199,23 @@ def forge_chain(theme: str, llm=None,
             on_stage(msg)
 
     _stage("LLM 草稿生成中 (约 1 分钟)…")
-    prompt = CHAIN_FORGE_PROMPT.format(
-        corpus_sample=_corpus_sample_text(), theme=theme)
+    spec = CHAIN_FORGE_PROMPT.format(corpus_sample=_corpus_sample_text(), theme=theme)
+    prompt = spec
     chain = None
     errors: List[str] = []
-    for attempt in (1, 2):   # one retry with errors attached if the structure is invalid
+    for attempt in (1, 2):   # one retry; the retry sees the draft and what was wrong with it
         raw = llm.invoke(prompt)
         chain = _parse_yaml_llm(raw)
         ok, errors = validate_chain_dict(chain)
         if ok:
             break
         _stage(f"结构校验未过 ({len(errors)} 项), 重试…")
-        prompt = (f"你上次输出的 YAML 存在以下问题:\n"
-                  + "\n".join(f"- {e}" for e in errors)
-                  + f"\n\n请修正后重新输出完整 YAML。\n\n主题: {theme}")
+        # The call is stateless: given the errors alone the model has to invent
+        # the structure again and fails the same way, so the spec and its own
+        # draft travel with them.
+        prompt = (f"{spec}\n\n## 上一轮输出 (未通过校验)\n\n{raw}\n\n"
+                  "## 校验发现的问题\n\n" + "\n".join(f"- {e}" for e in errors)
+                  + "\n\n保持主题与上述格式要求, 修正以上问题后重新输出完整 YAML, 不要输出其他文字。")
         chain = None
     if chain is None:
         return {"chain": None, "report": None, "rounds": attempt, "errors": errors}
