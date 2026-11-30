@@ -83,14 +83,23 @@ DDL_REPORT_PARSE = """
 CREATE TABLE IF NOT EXISTS fin.report_parse (
     report_id    INTEGER NOT NULL REFERENCES fin.report_meta(report_id),
     parser       VARCHAR(32),              -- layout detector that produced the blocks
+    version      INTEGER,                  -- version of the block-building logic; another one means the parse is stale
     file_size    BIGINT,                   -- parsed file size; another size means the parse is stale
     page_count   INTEGER,                  -- pages of the file; parse_json may hold fewer after an interrupted run
-    parse_json   TEXT,                     -- [{"page": 1, "blocks": [...]}], parsed pages in page order
+    parse_json   JSONB,                    -- [{"page": 1, "blocks": [...]}], parsed pages in page order
     missing      INTEGER DEFAULT 0,        -- blocks no reader could recover
     created_at   TIMESTAMP DEFAULT now()
 );
 COMMENT ON TABLE fin.report_parse IS '研报文件版面解析结果(按页按块)';
 """
+
+# The table first shipped with parse_json as TEXT and without a version (2026-11-29); both were
+# corrected the next day. init_report_schema only creates a missing table, so an existing one is
+# brought up to date here.
+DDL_REPORT_PARSE_UPGRADES = (
+    "ALTER TABLE fin.report_parse ADD COLUMN IF NOT EXISTS version INTEGER",
+    "ALTER TABLE fin.report_parse ALTER COLUMN parse_json TYPE jsonb USING parse_json::jsonb",
+)
 
 REPORT_DDL = [
     DDL_REPORT_META,
@@ -116,11 +125,19 @@ _report_parse_ensured = False
 
 
 def ensure_report_parse_schema() -> None:
-    """Create fin.report_parse where a database predates it (idempotent, once per process)."""
+    """Create fin.report_parse where a database predates it and bring its first shape up to date
+    (idempotent, once per process)."""
     global _report_parse_ensured
     if not _report_parse_ensured:
         with ddl_cursor() as cur:
             cur.execute(DDL_REPORT_PARSE)
+            cur.execute("SELECT column_name, data_type FROM information_schema.columns "
+                        "WHERE table_schema='fin' AND table_name='report_parse'")
+            shape = dict(cur.fetchall())
+            if "version" not in shape:
+                cur.execute(DDL_REPORT_PARSE_UPGRADES[0])
+            if shape.get("parse_json") == "text":
+                cur.execute(DDL_REPORT_PARSE_UPGRADES[1])
         _report_parse_ensured = True
 
 

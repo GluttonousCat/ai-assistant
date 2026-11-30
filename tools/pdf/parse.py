@@ -26,6 +26,8 @@ logger = get_logger(__name__)
 
 PAGE_MARK = "[[PDF_PAGE:{}]]"
 DPI, CROP_DPI = 150, 200
+# Raised whenever a change alters the blocks a file yields, so parses stored by an older logic are made again.
+PARSE_VERSION = 2
 # A stitched image stays near one page in height, so its text keeps the pixels it had on the page.
 STITCH_HEIGHT, STITCH_BAR = 2600, 34
 # Shares of the page area: below the first an image is a logo or an icon; on a page that has a
@@ -62,6 +64,7 @@ class Block:
     missing: bool = False        # a reader failed on it; its text is only a notice of that
     cells: list | None = None    # rows of a table block; text is the same rows joined by " | "
     header_rows: int = 0         # leading rows of a table that hold labels, not quantities
+    id: str = ""                 # p<page>b<order on the page>; what every later finding is anchored to
 
 
 @dataclass
@@ -117,7 +120,9 @@ def parse_pdf(path, detect, *, readers=None, done=(), on_page=None) -> Parsed | 
             work = _page(doc[number], regions, running.pop(0), stamps, textless[number])
         _fill(work, readers)
         _unrepeat(work)
-        parsed.pages.append({"page": number + 1,
+        for order, block in enumerate(work["blocks"], 1):
+            block.id = f"p{number + 1:03d}b{order:03d}"
+        parsed.pages.append({"page": number + 1, "width": work["width"], "height": work["height"],
                              "blocks": [_json(b) for b in work["blocks"] if b.text or b.missing]})
         if on_page:
             on_page(parsed.pages[-1])
@@ -141,7 +146,8 @@ def _page(page, regions, repeated, stamps, textless) -> dict:
         regions = reading_order([*regions, *(Region("text", 0.0, box) for box in _group(stray))])
         owners = _owners(regions, lines)
     area = _area(page.rect)
-    result = {"blocks": [], "texts": [], "crops": {}, "tables": [], "figures": []}
+    result = {"blocks": [], "texts": [], "crops": {}, "tables": [], "figures": [],
+              "width": round(page.rect.width, 1), "height": round(page.rect.height, 1)}
     for index, region in enumerate(regions):
         if region.kind == "page_number" or (page.number and region.kind in FURNITURE):
             continue
@@ -446,9 +452,10 @@ def _prose(kind, lines) -> str:
 
 def _json(block: Block) -> dict:
     data = asdict(block)
+    del data["id"]
     if block.cells is None:
         del data["cells"], data["header_rows"]
-    return data
+    return {"id": block.id, **data}
 
 
 def _table(page, box, stamps) -> tuple[list[list[str]], int]:

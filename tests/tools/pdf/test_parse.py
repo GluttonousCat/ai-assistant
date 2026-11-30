@@ -103,6 +103,8 @@ def test_text_layer_fills_blocks_in_reading_order(tmp_path):
     assert all(b["source"] == "text_layer" for b in first)
     assert all("cells" not in b for b in first[:4])                  # only a table block carries cells
     assert first[4]["cells"] == [[f"单元格1{r}{c}" for c in range(3)] for r in range(3)] and first[4]["header_rows"] == 0
+    assert [b["id"] for b in first] == ["p001b001", "p001b002", "p001b003", "p001b004", "p001b005"]
+    assert (parsed.pages[0]["page"], parsed.pages[0]["width"], parsed.pages[0]["height"]) == (1, 595.0, 842.0)
     assert (parsed.page_count, parsed.missing) == (3, 0)
     assert parsed.text.startswith(f"[[PDF_PAGE:1]]\n{HEADER} 1\n## {TITLE} 1\n{_left(1)}\n{_right(1)}\n[表格]\n单元格100")
     assert parsed.text.count("[[PDF_PAGE:") == 3 and "\n2\n" not in parsed.text and "\n3\n" not in parsed.text

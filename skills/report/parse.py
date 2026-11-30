@@ -8,7 +8,7 @@ from core.logger import get_logger
 from core.observability import task_progress
 from core.offpeak import OffPeakEnded
 from tools.finance import report_analysis, report_parse, report_text
-from tools.pdf.parse import PAGE_MARK, Parsed
+from tools.pdf.parse import PAGE_MARK, PARSE_VERSION, Parsed
 
 logger = get_logger(__name__)
 # What a reader answers when its image carries no text.
@@ -32,9 +32,7 @@ def parse_report(report_id) -> bool:
         return False
     file_size, page_count = os.path.getsize(path), page_count(path)
     stored = report_parse.load_parse(report_id)
-    pages = json.loads(stored["parse_json"]) if stored and (
-        stored["parser"] == report_parse.PARSER and stored["file_size"] == file_size
-    ) else []
+    pages = _kept(stored, file_size)
     if ((row.get("content_text") or "").startswith(PAGE_MARK.split("{")[0])
             and len(pages) == page_count and not _missing(pages)):
         return True
@@ -45,7 +43,8 @@ def parse_report(report_id) -> bool:
         # resumes here; a page parsed again takes the place of the one it had.
         pages[:] = sorted([kept for kept in pages if kept["page"] != page["page"]] + [page],
                           key=lambda page: page["page"])
-        report_parse.save_parse(report_id, report_parse.PARSER, file_size, page_count, pages, _missing(pages))
+        report_parse.save_parse(report_id, report_parse.PARSER, PARSE_VERSION, file_size, page_count, pages,
+                                _missing(pages))
 
     # A page with a block no reader could recover is not done: it is read again.
     done = {page["page"] for page in pages if not _missing([page])}
@@ -67,6 +66,15 @@ def parse_report(report_id) -> bool:
     text = Parsed(pages, page_count).text
     # Nothing recovered, or the report was merged away while it was being parsed.
     return bool(parsed and text.strip() and report_text.save_ocr_text(report_id, text))
+
+
+def _kept(stored, file_size) -> list:
+    """Pages an earlier run left for this very file, read by the current detector and parser logic."""
+    if not stored or (stored["parser"], stored["version"], stored["file_size"]) != (
+            report_parse.PARSER, PARSE_VERSION, file_size):
+        return []
+    pages = stored["parse_json"]
+    return json.loads(pages) if isinstance(pages, str) else pages or []       # a str: stored before the column turned JSONB
 
 
 def _missing(pages) -> int:

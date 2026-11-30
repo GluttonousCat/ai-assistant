@@ -8,7 +8,7 @@ from skills.report import parse
 from skills.report import prompts
 from tools.finance.report_parse import PARSER
 from tools.pdf.layout import LayoutUnavailable
-from tools.pdf.parse import Parsed
+from tools.pdf.parse import PARSE_VERSION, Parsed
 
 
 def _page(number):
@@ -46,8 +46,8 @@ def _arrange(monkeypatch, tmp_path, *, kept=None, body="old body", outcome="pars
     monkeypatch.setattr(parse.report_analysis, "load_report", lambda _: row)
     stored = _stored(path, kept) if kept else None
     monkeypatch.setattr(parse.report_parse, "load_parse", Mock(return_value=stored))
-    def save_parse(report_id, parser, file_size, page_count, pages, missing):
-        commits.append((parser, file_size, page_count, [page["page"] for page in pages], missing))
+    def save_parse(report_id, parser, version, file_size, page_count, pages, missing):
+        commits.append((parser, version, file_size, page_count, [page["page"] for page in pages], missing))
         return 1
 
     monkeypatch.setattr(parse.report_parse, "save_parse", save_parse)
@@ -58,8 +58,8 @@ def _arrange(monkeypatch, tmp_path, *, kept=None, body="old body", outcome="pars
 
 
 def _stored(path, pages):
-    return {"parser": PARSER, "file_size": path.stat().st_size, "page_count": 2,
-            "parse_json": json.dumps(pages, ensure_ascii=False), "missing": 0}
+    return {"parser": PARSER, "version": PARSE_VERSION, "file_size": path.stat().st_size, "page_count": 2,
+            "parse_json": pages, "missing": 0}                  # JSONB comes back as the list itself
 
 
 def test_a_report_parsed_for_this_file_with_its_body_saved_is_left_alone(monkeypatch, tmp_path):
@@ -77,18 +77,28 @@ def test_a_parse_of_another_file_is_made_again(monkeypatch, tmp_path):
     assert spy.call_args.kwargs["done"] == set()
 
 
+def test_a_parse_stored_by_another_version_of_the_parser_is_made_again(monkeypatch, tmp_path):
+    path, spy, _commits = _arrange(monkeypatch, tmp_path, kept=[_page(1), _page(2)], body=_body())
+    parse.report_parse.load_parse.return_value = {**_stored(path, [_page(1), _page(2)]), "version": PARSE_VERSION - 1}
+    assert parse.parse_report(7) is True
+    assert spy.call_args.kwargs["done"] == set()
+    # A page list stored as text, from before the column turned JSONB, is still read.
+    stored = {**_stored(path, [_page(1), _page(2)]), "parse_json": json.dumps([_page(1), _page(2)])}
+    assert [page["page"] for page in parse._kept(stored, path.stat().st_size)] == [1, 2]
+
+
 def test_pages_kept_from_an_interrupted_run_are_not_parsed_again(monkeypatch, tmp_path):
     path, spy, commits = _arrange(monkeypatch, tmp_path, kept=[_page(1)])
     assert parse.parse_report(7) is True
     assert spy.call_args.kwargs["done"] == {1}
-    assert commits[-1][:4] == (PARSER, path.stat().st_size, 2, [1, 2])
+    assert commits[-1][:5] == (PARSER, PARSE_VERSION, path.stat().st_size, 2, [1, 2])
     assert parse.report_text.save_ocr_text.call_args.args == (7, _body())
 
 
 def test_every_page_is_committed_as_it_completes(monkeypatch, tmp_path):
     _path, _spy, commits = _arrange(monkeypatch, tmp_path)
     parse.parse_report(7)
-    assert [commit[3] for commit in commits] == [[1], [1, 2]]
+    assert [commit[4] for commit in commits] == [[1], [1, 2]]
 
 
 @pytest.mark.parametrize("outcome", ("unavailable", "crash", "nothing"))
@@ -108,7 +118,7 @@ def test_the_end_of_the_window_stops_the_parse_and_keeps_what_was_done(monkeypat
     _path, _spy, commits = _arrange(monkeypatch, tmp_path, outcome="cutoff")
     with pytest.raises(OffPeakEnded):
         parse.parse_report(7)
-    assert [commit[3] for commit in commits] == [[1], [1, 2]]
+    assert [commit[4] for commit in commits] == [[1], [1, 2]]
     assert not parse.report_text.save_ocr_text.called
 
 
@@ -166,7 +176,7 @@ def test_a_page_with_an_unread_block_is_parsed_again_and_replaces_the_old_one(mo
     path, spy, commits = _arrange(monkeypatch, tmp_path, kept=[_page(1), _unread(2)], body=_body())
     assert parse.parse_report(7) is True
     assert spy.call_args.kwargs["done"] == {1}
-    assert commits[-1][3] == [1, 2] and commits[-1][4] == 0
+    assert commits[-1][4:] == ([1, 2], 0)
     assert parse.report_text.save_ocr_text.call_args.args == (7, _body())
 
 
@@ -181,4 +191,4 @@ def test_a_document_the_vision_model_failed_through_is_not_passed_off_as_parsed(
     assert parse.parse_report(7) is False
     assert not parse.report_text.save_ocr_text.called
     # The pages stay committed with their count of unread blocks, and those pages are due again.
-    assert commits[-1][2:] == (2, [1, 2], 3)
+    assert commits[-1][3:] == (2, [1, 2], 3)
