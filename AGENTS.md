@@ -168,8 +168,11 @@ vision=qwen3.8-omni-flash。**思考开关由 `llm.enable_thinking` 全局控制
    （改链模板另跑 `python -m skills.beta_alpha.analysis.chain_analysis <chain_id>`）；
    改完 git commit（消息带日期与模块）
 6. **分层验证**：提交前运行 `python -m workflows.diagnostics.check_boundaries` 与 `pytest tests/test_boundaries.py`。
-   禁止新增跨层依赖；历史债务精确登记于 `docs/ops/dependency_baseline.json`，迁移后减少基线，不能整目录豁免。
-   新API/Agent通过tools访问仓储，禁止直接写SQL或在HTTP请求里拉取外部分钟行情。
+   禁止新增跨层依赖；历史债务精确登记于 `docs/ops/dependency_baseline.json`，迁移后减少基线，不能整目录豁免；
+   条目不再出现时检查同样失败，须删掉该条目。
+   SQL 语句只写在 `storage/`：其它层不得调用 `execute`/`fetch_*` 这类执行方法（检查器强制），要读写在仓储里加函数；
+   PgClient 的 `upsert_df`/`get_columns`/`table_exists` 不含 SQL 文本，tools、workflows 可以直接用。
+   新API/Agent通过tools访问仓储，禁止在HTTP请求里拉取外部分钟行情。
 7. **日志**：一律 `get_logger(__name__)`（core/logger 按顶层包聚合落
    logs/agent.log / tools.log 等；禁止裸 `logging.getLogger` 与库代码 print；
    CLI 最终汇总/报表输出可保留 print）；级别/保留天数在 config.yaml `logging` 段
