@@ -14,6 +14,7 @@ Design:
 from __future__ import annotations
 
 import re
+import time
 from typing import Dict, List, Optional, Tuple
 
 from storage.pg import PgClient
@@ -86,45 +87,77 @@ class StockKB:
         # industry name (lowercase) -> (index_code, level)
         self._industry_dict: Dict[str, Tuple[str, str]] = {}
         self._loaded = False
+        self._retry_at = 0.0
 
     def load(self, force: bool = False) -> None:
-        """Load stock basics + aliases from PG"""
-        if self._loaded and not force:
+        """Load stock basics + aliases from PG.
+
+        Each source is read on its own, so a missing table costs only that source.
+        A failed load is not marked done: the next call retries, at most every 30s,
+        instead of serving an empty dictionary for the rest of the process."""
+        if not force and (self._loaded or time.monotonic() < self._retry_at):
             return
-        self._stock_alias = {}
-        self._code_to_name = {}
-        self._industry_dict = {}
+        if force:
+            self._stock_alias, self._code_to_name, self._industry_dict = {}, {}, {}
+        self._retry_at = time.monotonic() + 30
+        from core.logger import get_logger
+        from storage.schema.aliases import ensure_stock_alias
+        from storage.schema.financial import ensure_fin_schema
+        from storage.schema.industry import ensure_industry_schema
+        from storage.schema.stock import ensure_stock_schema
+        from storage.schema.views import ensure_views
+
+        failures = []
+        # The tables and views are checked once per process on the DDL connection.
+        # After a failed connection the reads below cannot work either, so they are skipped.
         try:
-            with PgClient() as pg:
-                # Base table: canonical name -> code (all listed stocks)
-                rows = pg.fetch_all(
-                    "SELECT ts_code, name FROM stock.stock_basic"
-                )
-                for r in rows:
-                    self._code_to_name[r["ts_code"]] = r["name"]
-                    self._stock_alias[r["name"].lower()] = r["ts_code"]
-                    # Bare 6-digit symbol counts too
-                    sym = r["ts_code"].split(".")[0]
-                    self._stock_alias[sym] = r["ts_code"]
-
-                # Alias dictionary
-                rows = pg.fetch_all("SELECT alias, ts_code FROM stock.stock_alias")
-                for r in rows:
-                    self._stock_alias[r["alias"].lower()] = r["ts_code"]
-
-                # Industry classification (L1/L2)
-                rows = pg.fetch_all(
-                    "SELECT index_code, industry_name, level FROM stock.index_classify "
-                    "WHERE level IN ('L1','L2')"
-                )
-                for r in rows:
-                    self._industry_dict[r["industry_name"].lower()] = (
-                        r["index_code"], r["level"]
-                    )
+            ensure_stock_schema()
+            ensure_fin_schema()
+            ensure_industry_schema()
+            ensure_stock_alias()
+            ensure_views()
         except Exception as e:
-            # Degrade to empty when tables don't exist
-            from core.logger import get_logger; get_logger(__name__).warning(f"StockKB 加载失败: {e}")
-        self._loaded = True
+            failures.append("schema")
+            get_logger(__name__).warning(f"StockKB 检查表结构失败: {e}")
+            return
+        sources = (
+            ("stock_basic", self._load_stock_basic),
+            ("stock_alias", self._load_aliases),
+            ("index_classify", self._load_industries),
+        )
+        for name, load in sources:
+            try:
+                load()
+            except Exception as e:
+                failures.append(name)
+                get_logger(__name__).warning(f"StockKB 加载 {name} 失败: {e}")
+        self._loaded = not failures
+
+    def _load_stock_basic(self) -> None:
+        with PgClient(read_only=True) as pg:
+            # Base table: canonical name -> code (all listed stocks)
+            rows = pg.fetch_all("SELECT ts_code, name FROM stock.stock_basic")
+        self._code_to_name = {r["ts_code"]: r["name"] for r in rows}
+        for r in rows:
+            self._stock_alias[r["name"].lower()] = r["ts_code"]
+            # Bare 6-digit symbol counts too
+            self._stock_alias[r["ts_code"].split(".")[0]] = r["ts_code"]
+
+    def _load_aliases(self) -> None:
+        with PgClient(read_only=True) as pg:
+            rows = pg.fetch_all("SELECT alias, ts_code FROM stock.stock_alias")
+        for r in rows:
+            self._stock_alias[r["alias"].lower()] = r["ts_code"]
+
+    def _load_industries(self) -> None:
+        # Industry classification (L1/L2)
+        with PgClient(read_only=True) as pg:
+            rows = pg.fetch_all(
+                "SELECT index_code, industry_name, level FROM stock.index_classify "
+                "WHERE level IN ('L1','L2')"
+            )
+        for r in rows:
+            self._industry_dict[r["industry_name"].lower()] = (r["index_code"], r["level"])
 
     # ---------- Stock matching ----------
     def match_stock(self, text: str) -> Optional[Tuple[str, str]]:

@@ -21,6 +21,7 @@ from core.logger import get_logger
 from storage.pg import PgClient
 from storage.schema.industry import ensure_industry_schema
 from storage.schema.stock import ensure_stock_schema
+from storage.schema.views import ensure_views
 
 logger = get_logger(__name__)
 
@@ -99,6 +100,8 @@ def _concat(a, b):
 def backfill_stock_basic() -> int:
     """Backfill current industry into stock_basic (denormalized industry_l1/l2 columns)"""
     ensure_stock_schema()   # adds the two columns only where they are missing, on the DDL connection
+    ensure_industry_schema()
+    ensure_views()          # the view this update reads
     with PgClient() as pg:
         pg.execute("""
             UPDATE stock.stock_basic b

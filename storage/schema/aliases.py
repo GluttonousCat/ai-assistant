@@ -79,4 +79,30 @@ SEED_ALIASES: dict = {
     "深振业A": "000006.SZ", "深振业": "000006.SZ",
 }
 
+_ensured = False
+
+
+def ensure_stock_alias() -> None:
+    """Create the alias table and load the seed where the table is new or empty (once per process)."""
+    global _ensured
+    if _ensured:
+        return
+    from storage.schema.connection import all_present, ddl_cursor
+
+    with ddl_cursor() as cur:
+        cur.execute("SET lock_timeout='5s'")
+        present = all_present(cur, "stock", [DDL_STOCK_ALIAS])
+        if not present:
+            cur.execute(DDL_STOCK_ALIAS)
+        cur.execute("SELECT 1 FROM stock.stock_alias LIMIT 1")
+        if cur.fetchone() is None:
+            # Aliases that exist keep theirs; the seed only fills an empty dictionary.
+            cur.executemany(
+                "INSERT INTO stock.stock_alias (alias, ts_code) VALUES (%s, %s) "
+                "ON CONFLICT (alias) DO NOTHING",
+                list(SEED_ALIASES.items()),
+            )
+    _ensured = True
+
+
 # ============================================================
