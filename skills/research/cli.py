@@ -96,12 +96,12 @@ def stage_collect(stock: str, years: int, annual_years: List[int],
                              "T02 未合并且无历史 draft 可反查; 请直接传 ts_code。")
     else:
         shard = collect_tushare_facts(stock, years=years, out_dir=rdir)
-        if not ts_code and not (rdir / "facts_tushare.json").is_file():
-            # T02 writes to its default directory (e.g. when --out-root overrides it);
-            # copy the shard into the target research directory
-            save_shard(shard, research_dir(out_root, shard.ts_code) / "facts_tushare.json")
         ts_code = ts_code or shard.ts_code
         rdir = rdir or research_dir(out_root, ts_code)
+        if not (rdir / "facts_tushare.json").is_file():
+            # T02 wrote to its default directory (the name was unknown here, or
+            # --out-root overrides it); copy the shard into the target directory
+            save_shard(shard, rdir / "facts_tushare.json")
         for err in validate_shard(shard):
             logger.warning("[tushare] 分片校验: %s", err)
         logger.info("[tushare] facts=%d → %s", len(shard.facts), rdir)
