@@ -1,3 +1,4 @@
+from datetime import date
 from unittest.mock import MagicMock
 
 import pytest
@@ -159,3 +160,56 @@ def test_attachment_queries_in_isolated_postgres(monkeypatch):
             "SELECT content_text, content_text_cn, analysis_json FROM pg_temp.report_meta WHERE file_id=32"
         ) == {"content_text": "真实正文", "content_text_cn": None, "analysis_json": None}
         assert not pg.fetch_all("SELECT * FROM pg_temp.report_forecast")
+
+
+@pytest.mark.integration
+def test_topic_text_and_its_watermark_move_together_in_isolated_postgres(monkeypatch):
+    """Topic text goes in with its watermark, a rerun adds nothing: real SQL, temp tables only."""
+    from contextlib import nullcontext
+    from core.config import get_config
+    from storage.pg import PgClient
+
+    get_config()
+    with PgClient() as pg:
+        pg.execute("""CREATE TEMP TABLE report_meta (
+            report_id serial PRIMARY KEY, topic_id bigint, title text, file_name text, publish_date date,
+            content_text text, content_chars int, source text, extraction_status text) ON COMMIT DROP""")
+        pg.execute("""CREATE TEMP TABLE report_sync_meta (
+            key_name varchar(32) PRIMARY KEY, value_str varchar(64), value_int bigint,
+            updated_at timestamp DEFAULT now()) ON COMMIT DROP""")
+
+        class TempDatabase:
+            def fetch_one(self, sql, params=None):
+                return pg.fetch_one(sql.replace("fin.", "pg_temp."), params)
+
+            def execute(self, sql, params=None):
+                return pg.execute(sql.replace("fin.", "pg_temp."), params)
+
+        monkeypatch.setattr("workflows.reports.sync.PgClient", lambda: nullcontext(TempDatabase()))
+        titled, untitled = "正文" * 20, "首行即标题\n" + "正文" * 20
+        rows = [
+            {"topic_id": 5, "title": "标题五", "text": titled, "create_time": "2026-11-30T08:00:00+08:00"},
+            {"topic_id": 6, "title": "", "text": "短", "create_time": "2026-11-30T08:30:00+08:00"},
+            {"topic_id": 7, "title": "", "text": untitled, "create_time": "2026-11-30T09:00:00+08:00"},
+        ]
+        sync = object.__new__(ZSXQ2PGSync)
+        sync.limit = None
+        sync.db = MagicMock()
+        sync.db.fetch_topics_after.side_effect = lambda since, limit: [r for r in rows if r["topic_id"] > since]
+
+        sync._sync_topics()
+        assert pg.fetch_all(
+            "SELECT topic_id, title, source, extraction_status, content_chars, publish_date "
+            "FROM pg_temp.report_meta ORDER BY topic_id"
+        ) == [
+            {"topic_id": 5, "title": "标题五", "source": "zsxq_topic", "extraction_status": "extracted",
+             "content_chars": len(titled), "publish_date": date(2026, 11, 30)},
+            {"topic_id": 7, "title": "首行即标题", "source": "zsxq_topic", "extraction_status": "extracted",
+             "content_chars": len(untitled), "publish_date": date(2026, 11, 30)},
+        ]
+        assert pg.fetch_one("SELECT value_int FROM pg_temp.report_sync_meta WHERE key_name='last_topic_id'") == {
+            "value_int": 7}
+
+        sync._sync_topics()                       # the rerun resumes after the watermark
+        assert sync.db.fetch_topics_after.call_args.args == (7, None)
+        assert pg.fetch_one("SELECT count(*) AS n FROM pg_temp.report_meta") == {"n": 2}

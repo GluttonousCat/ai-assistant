@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from core.config import get_config
 from core.logger import get_logger
 from storage.pg import PgClient
+from storage.repositories import industry_data
 from storage.schema.industry import ensure_industry_schema
 from storage.schema.stock import ensure_stock_schema
 from storage.schema.views import ensure_views
@@ -56,12 +57,7 @@ def sync_classify(pro) -> int:
 
 def sync_members(pro) -> int:
     """Sync L2 industry member stocks"""
-    with PgClient() as pg:
-        l2_codes = pg.fetch_all(
-            "SELECT index_code FROM stock.index_classify "
-            "WHERE level='L2' AND is_pub=1"
-        )
-    codes = [r["index_code"] for r in l2_codes]
+    codes = industry_data.published_industry_codes("L2")
     logger.info(f"共 {len(codes)} 个二级行业待同步成分")
 
     total = 0
@@ -102,16 +98,7 @@ def backfill_stock_basic() -> int:
     ensure_stock_schema()   # adds the two columns only where they are missing, on the DDL connection
     ensure_industry_schema()
     ensure_views()          # the view this update reads
-    with PgClient() as pg:
-        pg.execute("""
-            UPDATE stock.stock_basic b
-            SET industry_l1 = v.industry_l1,
-                industry_l2 = v.industry_l2,
-                updated_at = now()
-            FROM stock.v_industry_current v
-            WHERE b.ts_code = v.ts_code
-        """)
-        n = pg.cur.rowcount
+    n = industry_data.backfill_stock_industry()
     logger.info(f"stock_basic 行业回填: {n} 只更新")
     return n
 

@@ -1,6 +1,44 @@
 """File-ID based ingestion of downloaded report attachments and late-arriving originals."""
 
 from storage.pg import PgClient
+from storage.schema.reports import T_REPORT_SYNC_META
+
+
+def sync_marker(pg, key: str) -> int:
+    """Numeric watermark of a sync (0 when it never ran)."""
+    row = pg.fetch_one(f"SELECT value_int FROM {T_REPORT_SYNC_META} WHERE key_name=%s", (key,))
+    return row["value_int"] or 0 if row else 0
+
+
+def set_sync_marker(pg, key: str, value_int: int = None, value_str: str = None) -> None:
+    """Advance a watermark inside the caller's transaction, so it only moves with its rows."""
+    pg.execute(
+        f"INSERT INTO {T_REPORT_SYNC_META} (key_name, value_int, value_str) "
+        "VALUES (%s, %s, %s) "
+        "ON CONFLICT (key_name) DO UPDATE "
+        "SET value_int = EXCLUDED.value_int, value_str = EXCLUDED.value_str, updated_at = now()",
+        (key, value_int, value_str),
+    )
+
+
+def topic_ingested(pg, topic_id) -> bool:
+    """Whether a topic's text is already in the report store, as text or as an absent-PDF note."""
+    return bool(pg.fetch_one(
+        "SELECT 1 FROM fin.report_meta "
+        "WHERE source IN ('zsxq_topic','zsxq_topic_pdf_absent') AND topic_id=%s",
+        (topic_id,),
+    ))
+
+
+def save_topic(pg, topic) -> None:
+    """Store a topic's text as an extracted report inside the caller's transaction."""
+    pg.execute(
+        "INSERT INTO fin.report_meta "
+        "(topic_id, title, content_text, content_chars, source, file_name, publish_date, "
+        "extraction_status) VALUES (%s, %s, %s, %s, 'zsxq_topic', %s, %s, 'extracted')",
+        (topic["topic_id"], topic["title"], topic["text"], topic["content_chars"],
+         topic["file_name"], topic["publish_date"]),
+    )
 
 
 def attachment_states(file_ids):

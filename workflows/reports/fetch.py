@@ -206,14 +206,10 @@ def _check_today(group_id: str):
 
     db = FilesDatabase(db_path)
     today = datetime.now().strftime("%Y-%m-%d")
-    db.cursor.execute(
-        "SELECT file_id, name, size, create_time FROM files WHERE substr(create_time,1,10)=? ORDER BY create_time DESC",
-        (today,),
-    )
-    rows = db.cursor.fetchall()
+    rows = db.get_files_added_on(today)
     print(f"\n今天 ({today}) 新增 {len(rows)} 个文件:")
     for r in rows[:30]:
-        print(f"  [{r[0]}] {r[1][:60]} ({r[2] // 1024}KB) {r[3]}")
+        print(f"  [{r['file_id']}] {r['name'][:60]} ({r['size'] // 1024}KB) {r['create_time']}")
     db.close()
 
 

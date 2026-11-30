@@ -40,6 +40,7 @@ import psycopg2
 from core.config import get_config
 from core.logger import get_logger
 from storage.pg import PgClient, is_disconnect
+from storage.repositories import sync_meta
 from storage.schema.financial import ensure_fin_schema
 import core.net  # noqa: F401  (force direct connection, bypass flaky proxy)
 
@@ -177,29 +178,6 @@ def get_whitelist_codes() -> List[str]:
     from tools.market.sync_tushare import get_whitelist
     codes = get_whitelist(use_cache=True, refresh_remote=False)
     return sorted(codes)
-
-
-def get_fin_progress(table: str) -> Optional[str]:
-    """Last synced ts_code (watermark, for resuming)"""
-    with PgClient() as pg:
-        row = pg.fetch_one(
-            "SELECT last_code FROM fin.sync_meta WHERE table_name=%s",
-            (table,),
-        )
-    return row["last_code"] if row else None
-
-
-def set_fin_progress(table: str, last_code: str, total: int) -> None:
-    with PgClient() as pg:
-        pg.execute(
-            """INSERT INTO fin.sync_meta (table_name, last_code, total_rows, updated_at)
-               VALUES (%s, %s, %s, now())
-               ON CONFLICT (table_name) DO UPDATE
-               SET last_code = EXCLUDED.last_code,
-                   total_rows = EXCLUDED.total_rows,
-                   updated_at = now()""",
-            (table, last_code, total),
-        )
 
 
 def _normalize_date_col(df: pd.DataFrame, col: str) -> pd.DataFrame:
@@ -579,7 +557,7 @@ def backfill_fin_table(pro, table: str, codes: List[str],
 
     # Checkpoint: resume after the last ts_code (ignored when force_full=True)
     if not force_full:
-        last_code = get_fin_progress(table)
+        last_code = sync_meta.last_code(table)
         if last_code and last_code in codes:
             idx = codes.index(last_code)
             codes = codes[idx + 1:]
@@ -611,7 +589,7 @@ def backfill_fin_table(pro, table: str, codes: List[str],
             # stock); a disconnect only loses this write, the next stock's
             # retry self-heals
             try:
-                set_fin_progress(table, ts_code, total)
+                sync_meta.set_last_code(table, ts_code, total)
             except PG_DOWN as e:
                 logger.warning(f"{table} {ts_code} 水位线写入遇断连(忽略): {str(e)[:60]}")
 

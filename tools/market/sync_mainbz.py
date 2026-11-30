@@ -36,13 +36,9 @@ import pandas as pd
 from core.config import get_config
 from core.logger import get_logger
 from storage.pg import PgClient
+from storage.repositories import financial, sync_meta
 from storage.schema.financial import ensure_fin_schema
-from tools.market.sync_financial import (
-    _to_date,
-    get_fin_progress,
-    get_whitelist_codes,
-    set_fin_progress,
-)
+from tools.market.sync_financial import _to_date, get_whitelist_codes
 import core.net  # noqa: F401  (force direct connection, bypass flaky proxy)
 
 logger = get_logger(__name__)
@@ -116,7 +112,7 @@ def backfill_mainbz(pro, codes: List[str], limit: Optional[int] = None,
 
     # Checkpoint: resume after the last ts_code (ignored when force_full=True)
     if not force_full:
-        last_code = get_fin_progress(TABLE)
+        last_code = sync_meta.last_code(TABLE)
         if last_code and last_code in codes:
             idx = codes.index(last_code)
             codes = codes[idx + 1:]
@@ -139,27 +135,13 @@ def backfill_mainbz(pro, codes: List[str], limit: Optional[int] = None,
         # Incremental mode does not advance the backfill watermark (avoid
         # disturbing the resume checkpoint)
         if record_progress:
-            set_fin_progress(TABLE, ts_code, total)
+            sync_meta.set_last_code(TABLE, ts_code, total)
         if i % 50 == 0:
             logger.info(f"  已处理 {i}/{len(codes)} 只, 累计 {total} 行, 无数据 {empty_cnt} 只")
         time.sleep(API_SLEEP)
 
     logger.info(f"回填完成: {len(codes)} 只, 累计 {total} 行, 无数据 {empty_cnt} 只")
     return total
-
-
-def get_recent_report_codes(days: int = 14) -> List[str]:
-    """Stocks whose reports were announced in the last N days
-    (income.ann_date) -- main-business composition is disclosed together with
-    the report"""
-    with PgClient() as pg:
-        rows = pg.fetch_all(
-            "SELECT DISTINCT ts_code FROM fin.income "
-            "WHERE ann_date >= current_date - %s::int "
-            "ORDER BY ts_code",
-            (days,),
-        )
-    return [r["ts_code"] for r in rows]
 
 
 def run_mainbz(mode: str = "backfill", limit: Optional[int] = None,
@@ -174,7 +156,8 @@ def run_mainbz(mode: str = "backfill", limit: Optional[int] = None,
     ensure_fin_schema()
 
     if mode == "incremental":
-        codes = get_recent_report_codes(days)
+        # Main-business composition is disclosed together with the report
+        codes = financial.stocks_announced_since(days)
         logger.info(f"增量模式: 最近{days}天公告财报的股票 {len(codes)} 只")
         if not codes:
             logger.info("无待处理股票")

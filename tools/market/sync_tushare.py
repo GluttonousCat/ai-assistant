@@ -33,7 +33,7 @@ import pandas as pd
 from core.config import get_config
 from core.logger import get_logger
 from storage.pg import PgClient
-from storage.pg_schema import T_SYNC_META, T_TRADE_CALENDAR
+from storage.repositories import market, stock_dictionary, sync_meta
 from storage.schema.stock import ensure_stock_schema
 import core.net  # noqa: F401  (force direct connection, bypass flaky proxy)
 
@@ -91,14 +91,13 @@ def get_whitelist(pro=None, use_cache: bool = True,
     # PG cache (the stock_basic table itself is the whitelist; no status filter needed)
     try:
         with PgClient() as pg:
-            if use_cache and pg.table_exists("stock", "stock_basic"):
-                rows = pg.fetch_all(
-                    "SELECT ts_code FROM stock.stock_basic"
-                )
-                if rows:
-                    _WHITELIST_CACHE = {r["ts_code"] for r in rows}
-                    logger.info(f"白名单从 PG 加载: {len(_WHITELIST_CACHE)} 只")
-                    return _WHITELIST_CACHE
+            cached = use_cache and pg.table_exists("stock", "stock_basic")
+        if cached:
+            codes = stock_dictionary.stock_codes()
+            if codes:
+                _WHITELIST_CACHE = set(codes)
+                logger.info(f"白名单从 PG 加载: {len(_WHITELIST_CACHE)} 只")
+                return _WHITELIST_CACHE
     except Exception as e:
         logger.warning(f"从 PG 读白名单失败: {e}")
 
@@ -179,40 +178,6 @@ def sync_trade_calendar(pro, start: date, end: date) -> int:
     return len(df)
 
 
-def get_trading_days_in_range(pg: PgClient, start: date, end: date) -> List[date]:
-    """Read trading days within a range from PG trade_calendar (ascending)"""
-    rows = pg.fetch_all(
-        f"SELECT cal_date FROM {T_TRADE_CALENDAR} "
-        "WHERE is_open=1 AND cal_date BETWEEN %s AND %s ORDER BY cal_date",
-        (start, end),
-    )
-    return [r["cal_date"] for r in rows]
-
-
-# ============================================================
-# Sync watermark
-# ============================================================
-
-def get_sync_progress(table: str, pg: PgClient) -> Optional[date]:
-    row = pg.fetch_one(
-        f"SELECT latest_date FROM {T_SYNC_META} WHERE table_name=%s",
-        (table,),
-    )
-    return row["latest_date"] if row else None
-
-
-def set_sync_progress(table: str, latest_date: date, total: int, pg: PgClient) -> None:
-    pg.execute(
-        f"""INSERT INTO {T_SYNC_META} (table_name, latest_date, total_rows, updated_at)
-            VALUES (%s, %s, %s, now())
-            ON CONFLICT (table_name) DO UPDATE
-            SET latest_date = EXCLUDED.latest_date,
-                total_rows  = EXCLUDED.total_rows,
-                updated_at  = now()""",
-        (table, latest_date, total),
-    )
-
-
 # ============================================================
 # Backfill core
 # ============================================================
@@ -239,13 +204,7 @@ def backfill_table(
         fields: columns to write (a subset of the columns Tushare returns)
     """
     # Resume: based on the table's actual MAX(trade_date) (more reliable than sync_meta)
-    with PgClient() as pg:
-        actual_max = pg.fetch_one(
-            f"SELECT MAX(trade_date) AS m FROM stock.{table} "
-            "WHERE trade_date <= %s",
-            (end,),
-        )
-        actual_max_d = actual_max["m"] if actual_max and actual_max["m"] else None
+    actual_max_d = market.latest_bar_date(table, end)
 
     start_for_sync = start
     if not resume:
@@ -268,8 +227,7 @@ def backfill_table(
         logger.info(f"断点续传: 表 {table} 无历史数据, 执行全量回填")
 
     # Trading day list
-    with PgClient() as pg:
-        trading_days = get_trading_days_in_range(pg, start_for_sync, end)
+    trading_days = market.trading_days(start_for_sync, end)
     if not trading_days:
         logger.warning(f"{table}: 区间内无交易日, 跳过")
         return 0
@@ -316,8 +274,7 @@ def backfill_table(
             )
             batch_dfs = []
             if last_synced is not None:
-                with PgClient() as pg:
-                    set_sync_progress(table, last_synced, total, pg)
+                sync_meta.set_latest_date(table, last_synced, total)
 
     # Flush the leftover batch after the loop ends
     # (fix: when the last trading day's data is not yet published (before
@@ -328,8 +285,7 @@ def backfill_table(
         total += n
         logger.info(f"  {table}: 末批写入 {n} 行 (累计 {total})")
         if last_synced is not None:
-            with PgClient() as pg:
-                set_sync_progress(table, last_synced, total, pg)
+            sync_meta.set_latest_date(table, last_synced, total)
 
     logger.info(f"回填完成 {table}: 累计 {total} 行")
     return total

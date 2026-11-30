@@ -22,7 +22,8 @@ from datetime import date
 from typing import Dict, List
 
 from core.logger import get_logger
-from storage.pg import PgClient, is_disconnect
+from storage.pg import is_disconnect
+from storage.repositories import financial, stock_dictionary
 from storage.schema.stock import ensure_stock_schema
 
 logger = get_logger(__name__)
@@ -46,28 +47,18 @@ def _load_stocks(index_code: str = "", stock: str = "") -> List[Dict[str, str]]:
                               end_date=date.today().strftime("%Y%m%d"))
         latest = df["trade_date"].max()
         codes = sorted(df[df["trade_date"] == latest]["con_code"].unique())
-        with PgClient() as pg:
-            rows = pg.fetch_all("SELECT ts_code, name FROM stock.stock_basic "
-                                "WHERE ts_code = ANY(%s)", (codes,))
-        by = {r["ts_code"]: r["name"] for r in rows}
+        by = {r["ts_code"]: r["name"] for r in stock_dictionary.stocks_in(codes)}
         return [{"ts_code": c, "name": by.get(c, "")} for c in codes if c in by]
-    with PgClient() as pg:
-        rows = pg.fetch_all(
-            "SELECT ts_code, name FROM stock.stock_basic "
-            "WHERE delist_date IS NULL OR delist_date > current_date "
-            "ORDER BY ts_code")
-    return rows
+    return stock_dictionary.listed_stocks()
 
 
-def _since(pg, ts_code: str, years: int) -> str:
+def _since(ts_code: str, years: int) -> str:
     """Increment start: the day after existing max(end_date); with no data,
     Jan 1 of `years` years back"""
-    row = pg.fetch_one("SELECT MAX(end_date) d FROM stock.top10_holders "
-                       "WHERE ts_code=%s", (ts_code,))
-    if row and row["d"]:
-        return row["d"].strftime("%Y%m%d")
-    y = date.today().year - years
-    return f"{y}0101"
+    latest = financial.latest_holder_date(ts_code)
+    if latest:
+        return latest.strftime("%Y%m%d")
+    return f"{date.today().year - years}0101"
 
 
 def sync(ts_code: str, name: str = "", years: int = 5) -> Dict[str, int]:
@@ -76,8 +67,7 @@ def sync(ts_code: str, name: str = "", years: int = 5) -> Dict[str, int]:
     pro = ts.pro_api(get_config().tushare_token)
     stats = {"saved": 0, "failed": 0}
     ensure_stock_schema()      # includes stock.top10_holders; once per process
-    with PgClient(read_only=True) as pg:
-        start = _since(pg, ts_code, years)
+    start = _since(ts_code, years)
     df = None
     for attempt in range(1, RETRIES + 1):
         try:
@@ -96,26 +86,7 @@ def sync(ts_code: str, name: str = "", years: int = 5) -> Dict[str, int]:
     if df.empty:
         return stats
     # The supplier call (with its backoff) is over; the rows go into one short transaction.
-    with PgClient() as pg:
-        for _, r in df.iterrows():
-            pg.execute(
-                """
-                INSERT INTO stock.top10_holders
-                    (ts_code, ann_date, end_date, holder_name, hold_amount,
-                     hold_ratio, hold_float_ratio, hold_change, holder_type)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                ON CONFLICT (ts_code, end_date, holder_name, holder_type)
-                DO UPDATE SET hold_amount=EXCLUDED.hold_amount,
-                    hold_ratio=EXCLUDED.hold_ratio,
-                    hold_float_ratio=EXCLUDED.hold_float_ratio,
-                    hold_change=EXCLUDED.hold_change,
-                    ann_date=EXCLUDED.ann_date, updated_at=now()
-                """,
-                (ts_code, r.get("ann_date") or None, r.get("end_date"),
-                 r.get("holder_name"), r.get("hold_amount"),
-                 r.get("hold_ratio"), r.get("hold_float_ratio"),
-                 r.get("hold_change"), r.get("holder_type")))
-            stats["saved"] += 1
+    stats["saved"] = financial.save_top_holders(ts_code, df.to_dict("records"))
     logger.info(f"top10 {ts_code} {name}: +{stats['saved']} 行 (since {start})")
     return stats
 

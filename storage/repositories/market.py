@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import date
+from typing import Optional
+
 import pandas as pd
 from psycopg2.extras import execute_values
 
@@ -14,6 +17,11 @@ from storage.repositories.intraday_audit import (
     interval_coverage_summary as interval_coverage_summary,
     interval_last_days as interval_last_days,
 )
+from storage.schema.stock import T_TRADE_CALENDAR
+
+# Tables one trading day of whole-market bars is written to; their name is
+# interpolated into SQL, so nothing else is accepted.
+BAR_TABLES = ("daily", "adj_factor", "daily_basic")
 
 
 def stock_industries():
@@ -29,6 +37,29 @@ def latest_daily_date():
     with PgClient(read_only=True) as pg:
         row = pg.fetch_one("SELECT max(trade_date) AS latest FROM stock.daily")
         return row["latest"] if row else None
+
+
+def latest_bar_date(table: str, on_or_before: date) -> Optional[date]:
+    """Newest trading day stored in one of the daily bar tables up to a date."""
+    if table not in BAR_TABLES:
+        raise ValueError(f"not a daily bar table: {table}")
+    with PgClient(read_only=True) as pg:
+        row = pg.fetch_one(
+            f"SELECT max(trade_date) AS latest FROM stock.{table} WHERE trade_date <= %s",
+            (on_or_before,),
+        )
+    return row["latest"] if row else None
+
+
+def trading_days(start: date, end: date) -> list[date]:
+    """Open days of the exchange calendar between two dates, ascending."""
+    with PgClient(read_only=True) as pg:
+        rows = pg.fetch_all(
+            f"SELECT cal_date FROM {T_TRADE_CALENDAR} "
+            "WHERE is_open=1 AND cal_date BETWEEN %s AND %s ORDER BY cal_date",
+            (start, end),
+        )
+    return [row["cal_date"] for row in rows]
 
 
 def index_daily_gaps(codes, target):

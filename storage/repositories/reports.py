@@ -308,3 +308,51 @@ def report_body(report_id):
     if row and _has_unverified_attachment_text(row):
         row["content_text"] = ""
     return row
+
+
+def ingested_since(since) -> list[dict]:
+    """Attachment reports ingested at or after a time, oldest first."""
+    with PgClient(read_only=True) as pg:
+        return pg.fetch_all(
+            "SELECT report_id, title, org_name, ts_code, target, industry, "
+            "market, publish_date, analysis_status, analysis_json, "
+            "file_name, extraction_status "
+            "FROM fin.report_meta "
+            "WHERE created_at >= %s "
+            "AND COALESCE(source,'') NOT IN ('zsxq_topic','zsxq_topic_pdf_absent') "
+            "ORDER BY created_at",
+            (since,),
+        )
+
+
+def forecasts_of(report_ids) -> list[dict]:
+    """Earnings forecasts attached to the given reports."""
+    if not report_ids:
+        return []
+    with PgClient(read_only=True) as pg:
+        return pg.fetch_all(
+            "SELECT report_id, forecast_type, forecast_period, forecast_value, forecast_unit "
+            "FROM fin.report_forecast WHERE report_id = ANY(%s)",
+            (list(report_ids),),
+        )
+
+
+def extraction_counts() -> dict[str, int]:
+    """Reports per extraction status."""
+    with PgClient(read_only=True) as pg:
+        rows = pg.fetch_all("SELECT extraction_status, count(*) AS c FROM fin.report_meta GROUP BY 1")
+    return {row["extraction_status"]: row["c"] for row in rows}
+
+
+def ingestion_summary() -> list[dict]:
+    """Reports per source and extraction status."""
+    with PgClient(read_only=True) as pg:
+        return pg.fetch_all(
+            "SELECT source, extraction_status, count(*) AS cnt "
+            "FROM fin.report_meta GROUP BY 1, 2 ORDER BY 1, 2"
+        )
+
+
+def forecast_count() -> int:
+    with PgClient(read_only=True) as pg:
+        return pg.fetch_one("SELECT count(*) AS cnt FROM fin.report_forecast")["cnt"]

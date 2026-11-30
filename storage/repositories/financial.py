@@ -229,6 +229,49 @@ def top_holders(ts_code, stock_name, periods):
     return rows
 
 
+def latest_holder_date(ts_code):
+    """Newest report period stored for a stock's top-10 holders; None when there is none."""
+    with PgClient(read_only=True) as pg:
+        row = pg.fetch_one("SELECT max(end_date) AS latest FROM stock.top10_holders WHERE ts_code=%s", (ts_code,))
+    return row["latest"] if row else None
+
+
+def save_top_holders(ts_code, rows) -> int:
+    """Upsert one stock's top-10 holder rows (dicts keyed by the provider's field names).
+
+    Returns the row count written; a repeated period counts as an update."""
+    values = [
+        (ts_code, row.get("ann_date") or None, row.get("end_date"), row.get("holder_name"),
+         row.get("hold_amount"), row.get("hold_ratio"), row.get("hold_float_ratio"),
+         row.get("hold_change"), row.get("holder_type"))
+        for row in rows
+    ]
+    with PgClient() as pg:
+        pg.executemany(
+            "INSERT INTO stock.top10_holders "
+            "(ts_code, ann_date, end_date, holder_name, hold_amount, hold_ratio, "
+            "hold_float_ratio, hold_change, holder_type) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (ts_code, end_date, holder_name, holder_type) DO UPDATE SET "
+            "hold_amount=EXCLUDED.hold_amount, hold_ratio=EXCLUDED.hold_ratio, "
+            "hold_float_ratio=EXCLUDED.hold_float_ratio, hold_change=EXCLUDED.hold_change, "
+            "ann_date=EXCLUDED.ann_date, updated_at=now()",
+            values,
+        )
+    return len(values)
+
+
+def stocks_announced_since(days: int) -> list[str]:
+    """Stocks with a report announced in the last N days, by code."""
+    with PgClient(read_only=True) as pg:
+        rows = pg.fetch_all(
+            "SELECT DISTINCT ts_code FROM fin.income "
+            "WHERE ann_date >= current_date - %s::int ORDER BY ts_code",
+            (days,),
+        )
+    return [row["ts_code"] for row in rows]
+
+
 def industry_members(ts_code, stock_name):
     with PgClient(read_only=True) as pg:
         base = pg.fetch_one(

@@ -23,6 +23,7 @@ from core.config import get_config
 from core.offpeak import OffPeakEnded
 from core.logger import get_logger
 from skills.report.attribution import attributed_statement, core_statement, lead_evidence, reported_rating
+from storage.repositories.reports import extraction_counts, forecasts_of, ingested_since
 
 logger = get_logger(__name__)
 
@@ -40,21 +41,8 @@ def _window_start(days: int) -> datetime:
 
 def fetch_reports(since: datetime) -> List[Dict[str, Any]]:
     """Reports ingested within the window + their associated forecasts (ascending by ingestion time)."""
-    from storage.pg import PgClient
-    with PgClient() as pg:
-        rows = pg.fetch_all(
-            "SELECT report_id, title, org_name, ts_code, target, industry, "
-            "       market, publish_date, analysis_status, analysis_json, "
-            "       file_name, extraction_status "
-            "FROM fin.report_meta "
-            "WHERE created_at >= %s "
-            "AND COALESCE(source,'') NOT IN ('zsxq_topic','zsxq_topic_pdf_absent') "
-            "ORDER BY created_at", (since,))
-        forecasts = pg.fetch_all(
-            "SELECT report_id, forecast_type, forecast_period, "
-            "       forecast_value, forecast_unit "
-            "FROM fin.report_forecast WHERE report_id = ANY(%s)",
-            ([r["report_id"] for r in rows],)) if rows else []
+    rows = ingested_since(since)
+    forecasts = forecasts_of([r["report_id"] for r in rows])
     fby: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
     for f in forecasts:
         fby[f["report_id"]].append(f)
@@ -212,11 +200,7 @@ def generate(days: int = 1) -> Path:
     md.append("")
 
     # ---- Pipeline backlog ----
-    from storage.pg import PgClient
-    with PgClient() as pg:
-        backlog = {b["extraction_status"]: b["c"] for b in pg.fetch_all(
-            "SELECT extraction_status, count(*) AS c FROM fin.report_meta "
-            "GROUP BY 1")}
+    backlog = extraction_counts()
     md.append("## 管线积压 (待消化)\n")
     md.append(f"- pending {backlog.get('pending', 0)} | "
               f"pending_ocr {backlog.get('pending_ocr', 0)} | "

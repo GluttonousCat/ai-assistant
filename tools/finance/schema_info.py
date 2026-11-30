@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from typing import Dict, List, Optional
 
-from storage.pg import PgClient
+from storage.repositories import schema_catalog
 
 # Table -> field descriptions (for prompts; supplements the lack of DB-level comments)
 FIELD_DESCRIPTIONS: Dict[str, Dict[str, str]] = {
@@ -141,21 +141,8 @@ class SchemaInfo:
 
     def _load_columns(self) -> Dict[str, List[str]]:
         """Read each table's column names from PG"""
-        if self._columns_cache:
-            return self._columns_cache
-
-        with PgClient(read_only=True) as pg:
-            rows = pg.fetch_all(
-                """SELECT table_schema, table_name, column_name FROM information_schema.columns
-                WHERE table_schema IN ('stock', 'fin')
-                ORDER BY table_schema DESC, table_name, ordinal_position"""
-            )
-        columns = {}
-        for row in rows:
-            relation = f"{row['table_schema']}.{row['table_name']}"
-            columns.setdefault(relation, []).append(row["column_name"])
-        self._columns_cache = columns
-
+        if not self._columns_cache:
+            self._columns_cache = schema_catalog.columns_by_relation()
         return self._columns_cache
 
     def to_prompt_text(self, tables: Optional[List[str]] = None) -> str:

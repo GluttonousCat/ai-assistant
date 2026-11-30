@@ -39,14 +39,15 @@ def test_schema_tool_keeps_qualified_relations_and_finds_column_keywords(monkeyp
         def __exit__(self, *args):
             pass
 
-        def fetch_all(self, query):
+        def fetch_all(self, query, params):
+            assert params == (["stock", "fin"],)       # one bound parameter: the schema list
             return [
                 {"table_schema": "stock", "table_name": "index_daily", "column_name": "close"},
                 {"table_schema": "stock", "table_name": "intraday_bar", "column_name": "interval_minutes"},
                 {"table_schema": "fin", "table_name": "index_daily", "column_name": "wrong_column"},
             ]
 
-    monkeypatch.setattr(schema_info, "PgClient", Catalog)
+    monkeypatch.setattr("storage.repositories.schema_catalog.PgClient", Catalog)
     monkeypatch.setattr(schema_info, "_schema_info", None)
     answer = REGISTRY.call("get_schema", {"keyword": "interval_minutes"})
     assert answer["ok"] and "表 stock.intraday_bar:" in answer["data"]["schema_text"]

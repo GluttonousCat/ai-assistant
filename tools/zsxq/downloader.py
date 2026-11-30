@@ -349,8 +349,7 @@ class FileDownloader:
             stats['total'] += len(files)
 
             # Count files still pending download
-            self.db.cursor.execute("SELECT COUNT(*) FROM files WHERE download_status = 'pending'")
-            new_count = self.db.cursor.fetchone()[0]
+            new_count = self.db.count_by_status("pending")
             stats['new'] = new_count
 
             self.log(f"   ✅ 本页{len(files)}个，累计待下载{new_count}")

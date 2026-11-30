@@ -17,7 +17,7 @@ import re
 import time
 from typing import Dict, List, Optional, Tuple
 
-from storage.pg import PgClient
+from storage.repositories import stock_dictionary
 from tools.finance.metrics import RULE_METRICS
 
 # String matching constants
@@ -134,9 +134,7 @@ class StockKB:
         self._loaded = not failures
 
     def _load_stock_basic(self) -> None:
-        with PgClient(read_only=True) as pg:
-            # Base table: canonical name -> code (all listed stocks)
-            rows = pg.fetch_all("SELECT ts_code, name FROM stock.stock_basic")
+        rows = stock_dictionary.stock_names()
         self._code_to_name = {r["ts_code"]: r["name"] for r in rows}
         for r in rows:
             self._stock_alias[r["name"].lower()] = r["ts_code"]
@@ -144,19 +142,12 @@ class StockKB:
             self._stock_alias[r["ts_code"].split(".")[0]] = r["ts_code"]
 
     def _load_aliases(self) -> None:
-        with PgClient(read_only=True) as pg:
-            rows = pg.fetch_all("SELECT alias, ts_code FROM stock.stock_alias")
-        for r in rows:
+        for r in stock_dictionary.stock_aliases():
             self._stock_alias[r["alias"].lower()] = r["ts_code"]
 
     def _load_industries(self) -> None:
         # Industry classification (L1/L2)
-        with PgClient(read_only=True) as pg:
-            rows = pg.fetch_all(
-                "SELECT index_code, industry_name, level FROM stock.index_classify "
-                "WHERE level IN ('L1','L2')"
-            )
-        for r in rows:
+        for r in stock_dictionary.industry_levels():
             self._industry_dict[r["industry_name"].lower()] = (r["index_code"], r["level"])
 
     # ---------- Stock matching ----------

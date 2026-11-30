@@ -11,16 +11,6 @@ def test_overlap_fetches_past_watermark_and_preserves_explicit_new_and_bj_codes(
     days = [date(2026, 11, 12), date(2026, 11, 13)]
     fetched, written = [], []
 
-    class Pg:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            pass
-
-        def fetch_one(self, *args):
-            return {"m": days[-1]}
-
     def daily(trade_date):
         fetched.append(trade_date)
         return pd.DataFrame({
@@ -33,10 +23,10 @@ def test_overlap_fetches_past_watermark_and_preserves_explicit_new_and_bj_codes(
         written.extend(frame.to_dict("records"))
         return len(frame)
 
-    monkeypatch.setattr(sync, "PgClient", Pg)
-    monkeypatch.setattr(sync, "get_trading_days_in_range", lambda *args: days)
+    monkeypatch.setattr("storage.repositories.market.latest_bar_date", lambda table, end: days[-1])
+    monkeypatch.setattr("storage.repositories.market.trading_days", lambda start, end: days)
+    monkeypatch.setattr("storage.repositories.sync_meta.set_latest_date", lambda *args: None)
     monkeypatch.setattr(sync, "_flush_batch", flush)
-    monkeypatch.setattr(sync, "set_sync_progress", lambda *args: None)
     monkeypatch.setattr(sync.time, "sleep", lambda *args: None)
     pro = SimpleNamespace(daily=daily)
     kwargs = dict(pro=pro, table="daily", api_name="daily", keys=["ts_code", "trade_date"],

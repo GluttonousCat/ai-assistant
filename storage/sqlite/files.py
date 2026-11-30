@@ -127,23 +127,30 @@ class FilesDatabase(BaseDatabase):
                 WHERE file_id = ?
             ''', (status, file_id))
 
+    def count_by_status(self, status: str) -> int:
+        """Number of files in one download status"""
+        self.cursor.execute("SELECT COUNT(*) FROM files WHERE download_status = ?", (status,))
+        return self.cursor.fetchone()[0]
+
+    def get_files_added_on(self, day: str) -> List[Dict]:
+        """Files first seen on one calendar day (YYYY-MM-DD), newest first"""
+        self.cursor.execute(
+            "SELECT file_id, name, size, create_time FROM files "
+            "WHERE substr(create_time,1,10)=? ORDER BY create_time DESC",
+            (day,),
+        )
+        cols = [d[0] for d in self.cursor.description]
+        return [dict(zip(cols, row)) for row in self.cursor.fetchall()]
+
     def get_stats(self) -> Dict[str, int]:
         """Get statistics"""
-        stats = {'files': 0, 'pending': 0, 'completed': 0, 'failed': 0}
-
         self.cursor.execute('SELECT COUNT(*) FROM files')
-        stats['files'] = self.cursor.fetchone()[0]
-
-        self.cursor.execute("SELECT COUNT(*) FROM files WHERE download_status = 'pending'")
-        stats['pending'] = self.cursor.fetchone()[0]
-
-        self.cursor.execute("SELECT COUNT(*) FROM files WHERE download_status = 'completed'")
-        stats['completed'] = self.cursor.fetchone()[0]
-
-        self.cursor.execute("SELECT COUNT(*) FROM files WHERE download_status = 'failed'")
-        stats['failed'] = self.cursor.fetchone()[0]
-
-        return stats
+        return {
+            'files': self.cursor.fetchone()[0],
+            'pending': self.count_by_status('pending'),
+            'completed': self.count_by_status('completed'),
+            'failed': self.count_by_status('failed'),
+        }
 
     def commit(self):
         """Commit the transaction"""

@@ -26,14 +26,9 @@ logger = get_logger(__name__)
 
 from core.config import get_config
 from storage.pg import PgClient
-from storage.pg_schema import (
-    ensure_report_analysis_columns,
-    T_REPORT_META,
-    T_REPORT_FORECAST,
-    T_REPORT_SYNC_META,
-)
+from storage.pg_schema import ensure_report_analysis_columns
+from storage.repositories import report_ingestion, reports
 from storage.schema.reports import ensure_report_schema
-from storage.repositories import report_ingestion
 from storage.sqlite.files import FilesDatabase
 from storage.sqlite.topics import TopicsDatabase
 from tools.finance.report_extractor import get_extractor
@@ -106,7 +101,7 @@ class ZSXQ2PGSync:
     def _sync_topics(self):
         """topics table of the topics DB → report_meta (source='zsxq_topic')."""
         with PgClient() as pg:
-            last_topic_id = self._get_sync_marker(pg, "last_topic_id")
+            last_topic_id = report_ingestion.sync_marker(pg, "last_topic_id")
             total = 0
             skipped = 0
             max_topic_id = last_topic_id
@@ -125,29 +120,18 @@ class ZSXQ2PGSync:
                     continue
 
                 # Idempotent: skip if already synced
-                exists = pg.fetch_one(
-                    f"SELECT 1 FROM {T_REPORT_META} WHERE source IN ('zsxq_topic','zsxq_topic_pdf_absent') AND topic_id=%s",
-                    (topic_id,),
-                )
-
-                if not exists:
-                    pg.execute(
-                        f"""INSERT INTO {T_REPORT_META}
-                            (topic_id, title, content_text, content_chars, source,
-                             file_name, publish_date, extraction_status)
-                            VALUES (%s, %s, %s, %s, 'zsxq_topic', %s, %s, 'extracted')""",
-                        (
-                            topic_id,
-                            title if title else self._derive_title(text),
-                            text[:MAX_TEXT_CHARS],
-                            len(text),
-                            self._derive_filename(topic_id, title),
-                            self._parse_date(create_time),
-                        ),
-                    )
+                if not report_ingestion.topic_ingested(pg, topic_id):
+                    report_ingestion.save_topic(pg, {
+                        "topic_id": topic_id,
+                        "title": title if title else self._derive_title(text),
+                        "text": text[:MAX_TEXT_CHARS],
+                        "content_chars": len(text),
+                        "file_name": self._derive_filename(topic_id, title),
+                        "publish_date": self._parse_date(create_time),
+                    })
                 total += 1
 
-            self._set_sync_marker(pg, "last_topic_id", value_int=max_topic_id)
+            report_ingestion.set_sync_marker(pg, "last_topic_id", value_int=max_topic_id)
             logger.info(f"📄 话题文本已同步 (本批次 {total} 条, 跳过 {skipped} 条短内容)")
 
     def _sync_files(self):
@@ -213,34 +197,15 @@ class ZSXQ2PGSync:
         raw_guess = os.path.join(self.download_dir, name)
         return raw_guess if os.path.isfile(raw_guess) else None
 
-    def _get_sync_marker(self, pg, key: str) -> int:
-        row = pg.fetch_one(
-            f"SELECT value_int FROM {T_REPORT_SYNC_META} WHERE key_name=%s", (key,))
-        return row["value_int"] or 0 if row else 0
-
-    def _set_sync_marker(self, pg, key: str, value_int: int = None, value_str: str = None):
-        pg.execute(
-            f"""INSERT INTO {T_REPORT_SYNC_META} (key_name, value_int, value_str)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (key_name) DO UPDATE
-                SET value_int = EXCLUDED.value_int, value_str = EXCLUDED.value_str,
-                    updated_at = now()""",
-            (key, value_int, value_str),
-        )
-
     def _print_summary(self):
-        with PgClient() as pg:
-            rows = pg.fetch_all(
-                f"""SELECT source, extraction_status, count(*) AS cnt
-                    FROM {T_REPORT_META} GROUP BY 1, 2 ORDER BY 1, 2""")
-            print("\n" + "=" * 50)
-            print("📊 研报仓库概览 (fin.report_meta)")
-            print("=" * 50)
-            for r in rows:
-                print(f"  {r['source']:<12s} {r['extraction_status']:<10s} {r['cnt']:>6,}")
+        rows = reports.ingestion_summary()
+        print("\n" + "=" * 50)
+        print("📊 研报仓库概览 (fin.report_meta)")
+        print("=" * 50)
+        for r in rows:
+            print(f"  {r['source']:<12s} {r['extraction_status']:<10s} {r['cnt']:>6,}")
 
-            row = pg.fetch_one(f"SELECT count(*) AS cnt FROM {T_REPORT_FORECAST}")
-            print(f"  预测提取 (report_forecast): {row['cnt'] if row else 0:,}")
+        print(f"  预测提取 (report_forecast): {reports.forecast_count():,}")
 
     # ---------- Parsing helpers ----------
     @staticmethod

@@ -1,6 +1,7 @@
 """Read-only inputs for industry mapping and segment metrics."""
 
 from storage.pg import PgClient
+from storage.repositories.stock_dictionary import stock_names
 
 
 def sw_members():
@@ -14,10 +15,26 @@ def sw_members():
     return rows
 
 
-def stock_names():
+def published_industry_codes(level: str = "L2") -> list[str]:
+    """Industry index codes of one classification level that are flagged public."""
     with PgClient(read_only=True) as pg:
-        rows = pg.fetch_all("SELECT ts_code, name FROM stock.stock_basic")
-    return rows
+        rows = pg.fetch_all(
+            "SELECT index_code FROM stock.index_classify WHERE level=%s AND is_pub=1",
+            (level,),
+        )
+    return [row["index_code"] for row in rows]
+
+
+def backfill_stock_industry() -> int:
+    """Copy each stock's current industry from v_industry_current into stock_basic.
+
+    Returns the number of stocks updated."""
+    with PgClient() as pg:
+        return pg.execute(
+            "UPDATE stock.stock_basic b "
+            "SET industry_l1 = v.industry_l1, industry_l2 = v.industry_l2, updated_at = now() "
+            "FROM stock.v_industry_current v WHERE b.ts_code = v.ts_code"
+        )
 
 
 def recent_reports():

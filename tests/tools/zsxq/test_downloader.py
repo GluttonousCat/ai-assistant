@@ -43,6 +43,8 @@ def test_failed_download_waits_longer_after_each_failure(downloader_):
     db.commit()
     db.update_status(1, "failed")
     db.update_status(2, "failed")
+    assert db.get_stats() == {"files": 2, "pending": 0, "completed": 0, "failed": 2}
+    assert db.count_by_status("failed") == 2
     assert db.get_retry_files() == []          # just failed: wait at least an hour
     db.cursor.execute("UPDATE files SET download_time = datetime('now', '-2 hours') WHERE file_id = 1")
     db.cursor.execute("UPDATE files SET download_time = datetime('now', '-13 hours'), fail_count = 2 "
@@ -52,6 +54,16 @@ def test_failed_download_waits_longer_after_each_failure(downloader_):
     db.cursor.execute("UPDATE files SET fail_count = 9 WHERE file_id = 1")
     db.commit()
     assert [row[0] for row in db.get_retry_files()] == [2]        # the ninth failure waits the capped week
+
+
+def test_file_store_lists_what_one_day_added_newest_first(downloader_):
+    db = downloader_.db
+    db.add_file(1, None, "a.pdf", 10, create_time="2026-11-30T08:00:00+08:00")
+    db.add_file(2, None, "b.pdf", 2048, create_time="2026-11-30T09:00:00+08:00")
+    db.add_file(3, None, "c.pdf", 5, create_time="2026-11-29T09:00:00+08:00")
+    db.commit()
+    added = db.get_files_added_on("2026-11-30")
+    assert [(row["file_id"], row["name"], row["size"]) for row in added] == [(2, "b.pdf", 2048), (1, "a.pdf", 10)]
 
 
 def test_retry_downloads_what_is_due_and_records_its_own_path(downloader_, monkeypatch):
