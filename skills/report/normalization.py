@@ -8,23 +8,8 @@ from datetime import date
 from core.helpers import normalize_org_name
 from skills.report.attribution import source_location
 from skills.report.extraction import list_items, saved_analysis_version, text_items
+from tools.finance.report_vocab import MARKETS, normalize_market
 from typing import Any, Dict, List, Optional
-
-MARKETS = {
-    "A股",
-    "H股",
-    "台股",
-    "TW股",
-    "日股",
-    "韩股",
-    "美股",
-    "欧洲股",
-    "东南亚股",
-    "宏观",
-    "商品",
-    "行业",
-    "其他",
-}
 
 
 _METRIC_LABELS = {
@@ -167,9 +152,8 @@ def normalize_forecasts(
 
 def prepare_extraction(row, data):
     """Normalize a model result into metadata, forecasts and the UI summary."""
-    market = str(data.get("market") or row.get("market") or "其他").strip()
-    market = {"台股": "TW股", "HK股": "H股"}.get(market, market)
-    if market not in MARKETS:
+    market = normalize_market(data.get("market"))
+    if market is None:
         market = row.get("market") if row.get("market") in MARKETS else "其他"
     codes = normalize_codes(data.get("ts_codes") or [])
     symbols = normalize_symbols(data.get("symbols") or [])

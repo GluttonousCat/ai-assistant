@@ -99,7 +99,8 @@ DB 实时角色校验）、`storage/pg.py`（PgClient 是上下文管理器，�
 ```
 关键表：`fin.report_meta`（file_name 原名/title 清洗后/org/target/industry/region/market）、
 `fin.report_forecast`（盈利预测）、`fin.report_parse`（版面解析结果，按页按块）。
-market 词表：A股/H股/TW股/日股/韩股/美股/欧洲股/东南亚股/商品/宏观/其他。
+market 词表单一定义在 `tools/finance/report_vocab.py`：A股/H股/TW股/日股/韩股/美股/欧洲股/东南亚股/商品/宏观/行业/其他
+（「行业」由深度提取产出，文件名提取阶段把行业综述归入「其他」；旧值「台股」读取时映射为 TW股，存量行不改写）。
 
 另：**年报披露项提取**（tools/cninfo/parse.py，自包含解析、纯文件产物不碰 SQL；
 2026-10 从 skills/content/annual_items.py 迁入 cninfo 模块，输入只认代码）：

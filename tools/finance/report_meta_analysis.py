@@ -40,6 +40,9 @@ from core.offpeak import OffPeakEnded
 from core.logger import get_logger
 from storage.repositories import report_analysis
 from storage.pg_schema import ensure_report_analysis_columns
+from tools.finance.report_vocab import (
+    FILE_NAME_MARKET_ALIASES, FILE_NAME_MARKETS, normalize_market,
+)
 
 logger = get_logger(__name__)
 
@@ -79,7 +82,7 @@ title 主题内容一律简体中文: 中文文件名只做删减不翻译; 英�
 **market** — 按标的所属交易所选 1 个:
 A股 (代码 6开头.SH / 0或3开头.SZ / 68开头.SH)
 H股 (港股, 代码 XXXX.HK)
-台股 (XXXX.TW / XXXX.TWO)
+台股 (XXXX.TW / XXXX.TWO) -> 写作 TW股
 日股 (XXXX.T)
 韩股 (XXXX.KS / XXXX.KQ)
 美股 (XX.US / XXX.N / XXX.O)
@@ -94,11 +97,6 @@ H股 (港股, 代码 XXXX.HK)
 # target/industry/region etc. lives in
 # storage.pg_schema.DDL_REPORT_ANALYSIS_STATEMENTS (converged into the same
 # table as the LLM deep-extraction columns)
-
-_MARKETS = {"A股", "H股", "台股", "日股", "韩股", "美股", "欧洲股", "东南亚股",
-            "商品", "宏观", "其他"}
-# Legacy value normalization (industry/region are not markets)
-_MARKET_REMAP = {"行业": "其他", "港股": "H股"}
 
 
 def ensure_meta_columns() -> None:
@@ -147,10 +145,9 @@ def _file_meta_fields(data: Dict[str, Any], filename: str) -> Dict[str, Any]:
     target = (str(data.get("target") or "").strip())[:64] or None
     industry = (str(data.get("industry") or "").strip())[:64] or None
     region = (str(data.get("region") or "").strip())[:64] or None
-    market = str(data.get("market") or "").strip()
-    market = _MARKET_REMAP.get(market, market)
-    if market not in _MARKETS:
-        market = None
+    market = normalize_market(
+        data.get("market"), FILE_NAME_MARKETS, FILE_NAME_MARKET_ALIASES
+    )
     # Cleaned title: fall back to the original file name if empty (suffix stripped)
     title = (str(data.get("title") or "").strip())[:200]
     if not title:
