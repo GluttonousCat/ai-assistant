@@ -1,0 +1,636 @@
+[
+ {
+  "report_id": 19624,
+  "ticker": "1548.HK",
+  "source": "text",
+  "rating": "Overweight",
+  "target_price": 88.0,
+  "facts": [
+   {
+    "metric": "eps",
+    "period": "FY2025",
+    "value": -0.25,
+    "kind": "actual"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2026E",
+    "value": 0.08,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2027E",
+    "value": 0.18,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2028E",
+    "value": 0.32,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2025",
+    "value": 960,
+    "kind": "actual"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2026E",
+    "value": 954,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2027E",
+    "value": 1462,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2028E",
+    "value": 2033,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2025",
+    "value": 317,
+    "kind": "actual"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2026E",
+    "value": 240,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2027E",
+    "value": 416,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2028E",
+    "value": 607,
+    "kind": "estimate"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2025",
+    "value": -533,
+    "kind": "actual"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2026E",
+    "value": 172,
+    "kind": "estimate"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2027E",
+    "value": 394,
+    "kind": "estimate"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2028E",
+    "value": 692,
+    "kind": "estimate"
+   }
+  ],
+  "note": "摩根士丹利首页摘要表; EPS 行带 ** 为本行预测, 带 § 的一行是 Refinitiv 一致预期, 不计入"
+ },
+ {
+  "report_id": 19628,
+  "ticker": "301511.SZ",
+  "source": "text",
+  "rating": "Overweight",
+  "target_price": 140.0,
+  "facts": [
+   {
+    "metric": "eps",
+    "period": "FY2025",
+    "value": 0.08,
+    "kind": "actual"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2026E",
+    "value": 1.22,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2027E",
+    "value": 2.96,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2028E",
+    "value": 4.65,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2025",
+    "value": 12437,
+    "kind": "actual"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2026E",
+    "value": 19538,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2027E",
+    "value": 25035,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2028E",
+    "value": 26876,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2025",
+    "value": 823,
+    "kind": "actual"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2026E",
+    "value": 1987,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2027E",
+    "value": 3346,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2028E",
+    "value": 4658,
+    "kind": "estimate"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2025",
+    "value": 113,
+    "kind": "actual"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2026E",
+    "value": 766,
+    "kind": "estimate"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2027E",
+    "value": 1866,
+    "kind": "estimate"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2028E",
+    "value": 2934,
+    "kind": "estimate"
+   }
+  ],
+  "note": "摩根士丹利首页摘要表, 目标价 Rmb140"
+ },
+ {
+  "report_id": 19627,
+  "ticker": "ADI.O",
+  "source": "text",
+  "rating": "Overweight",
+  "target_price": 403.0,
+  "facts": [
+   {
+    "metric": "eps",
+    "period": "FY2025",
+    "value": 7.79,
+    "kind": "actual"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2026E",
+    "value": 13.06,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2027E",
+    "value": 16.98,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2028E",
+    "value": 19.37,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2025",
+    "value": 11020,
+    "kind": "actual"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2026E",
+    "value": 15179,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2027E",
+    "value": 18783,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2028E",
+    "value": 20724,
+    "kind": "estimate"
+   }
+  ],
+  "note": "EPS 取首页摘要表的本行预测; 营收取第 5 页 Drivers 表的 GAAP Revenue (财年 10 月止)"
+ },
+ {
+  "report_id": 19629,
+  "ticker": "3988.HK",
+  "source": "text",
+  "rating": "Overweight",
+  "target_price": 7.7,
+  "facts": [
+   {
+    "metric": "eps",
+    "period": "FY2025",
+    "value": 0.74,
+    "kind": "actual"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2026E",
+    "value": 0.75,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2027E",
+    "value": 0.8,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2028E",
+    "value": 0.86,
+    "kind": "estimate"
+   }
+  ],
+  "note": "摩根士丹利首页摘要表只切出 EPS 一行, 目标价 HK$7.70"
+ },
+ {
+  "report_id": 19623,
+  "ticker": "6682.HK",
+  "source": "text",
+  "rating": [
+   "OW",
+   "Overweight"
+  ],
+  "target_price": 50.0,
+  "facts": [
+   {
+    "metric": "eps",
+    "period": "FY2025",
+    "value": 0.01,
+    "kind": "actual"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2026E",
+    "value": 0.39,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2027E",
+    "value": 1.09,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2028E",
+    "value": 2.54,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2025",
+    "value": 7135,
+    "kind": "actual"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2026E",
+    "value": 10578,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2027E",
+    "value": 14648,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2028E",
+    "value": 20072,
+    "kind": "estimate"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2025",
+    "value": 6,
+    "kind": "actual"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2026E",
+    "value": 207,
+    "kind": "estimate"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2027E",
+    "value": 578,
+    "kind": "estimate"
+   },
+   {
+    "metric": "net_profit",
+    "period": "FY2028E",
+    "value": 1351,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2025",
+    "value": -107,
+    "kind": "actual"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2026E",
+    "value": 674,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2027E",
+    "value": 772,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2028E",
+    "value": 1763,
+    "kind": "estimate"
+   }
+  ],
+  "note": "摩根大通 Financial Estimates 表的调整后口径; BBG EPS 一行是彭博一致预期, 不计入; 目标价取评级历史表 23-Sep-26 的 HK$50"
+ },
+ {
+  "report_id": 19631,
+  "ticker": "WDAY.O",
+  "source": "text",
+  "rating": "Underweight",
+  "target_price": 175.0,
+  "facts": [
+   {
+    "metric": "eps",
+    "period": "FY2026",
+    "value": 9.21,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2027E",
+    "value": 11.29,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2028E",
+    "value": 13.25,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2029E",
+    "value": 15.2,
+    "kind": "estimate"
+   }
+  ],
+  "note": "摩根士丹利首页摘要表; 12/26 一列不带 e, 但财年 1 月止, 报告发出时尚未结束, 记为预测",
+  "variants": [
+   {
+    "metric": "revenue",
+    "period": "FY2026",
+    "value": 9552.0,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2027E",
+    "value": 10651.0,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2028E",
+    "value": 11707.7,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2029E",
+    "value": 12845.0,
+    "kind": "estimate"
+   }
+  ]
+ },
+ {
+  "report_id": 19632,
+  "ticker": "VNET.O",
+  "source": "text",
+  "rating": null,
+  "target_price": 5.6,
+  "facts": [
+   {
+    "metric": "eps",
+    "period": "FY2024",
+    "value": 0.868,
+    "kind": "actual"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2025",
+    "value": -0.949,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2026E",
+    "value": -8.94,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2027E",
+    "value": -0.411,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2028E",
+    "value": -0.45,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2024",
+    "value": 8259,
+    "kind": "actual"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2025",
+    "value": 9949,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2026E",
+    "value": 11587,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2027E",
+    "value": 13838,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2028E",
+    "value": 16621,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2024",
+    "value": 2430,
+    "kind": "actual"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2025",
+    "value": 2978,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2026E",
+    "value": 3637,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2027E",
+    "value": 4353,
+    "kind": "estimate"
+   },
+   {
+    "metric": "ebitda",
+    "period": "FY2028E",
+    "value": 5185,
+    "kind": "estimate"
+   }
+  ],
+  "note": "花旗; 评级在首页没有单词写法, 不评; Reported EPS 为准, Core EPS 一行可作替代",
+  "variants": [
+   {
+    "metric": "eps",
+    "period": "FY2024",
+    "value": 0.868,
+    "kind": "actual"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2025",
+    "value": -0.93,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2026E",
+    "value": -2.803,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2027E",
+    "value": -0.411,
+    "kind": "estimate"
+   },
+   {
+    "metric": "eps",
+    "period": "FY2028E",
+    "value": -0.45,
+    "kind": "estimate"
+   }
+  ],
+  "variant_of": "eps"
+ },
+ {
+  "report_id": 19633,
+  "ticker": "ZM.O",
+  "source": "text",
+  "rating": "Market-Perform",
+  "target_price": 95.0,
+  "facts": [
+   {
+    "metric": "revenue",
+    "period": "FY2026",
+    "value": 4869,
+    "kind": "actual"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2027E",
+    "value": 5135,
+    "kind": "estimate"
+   },
+   {
+    "metric": "revenue",
+    "period": "FY2028E",
+    "value": 5490,
+    "kind": "estimate"
+   }
+  ],
+  "note": "伯恩斯坦首页 Financials 表只有年度营收; 财年 1 月止, F26A 记为实际值"
+ }
+]
