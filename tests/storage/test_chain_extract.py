@@ -7,14 +7,16 @@ from storage.schema import connection, industry
 
 def test_legacy_ensure_signature_does_not_commit_a_business_transaction(monkeypatch):
     cursor, business = MagicMock(), MagicMock()
+    cursor.fetchone.return_value = (None,)      # the table is missing
 
     @contextmanager
     def ddl():
         yield cursor
 
     monkeypatch.setattr(connection, "ddl_cursor", ddl)
+    monkeypatch.setattr(industry, "_ensured", set())
     repo.init_chain_extract_schema(business)
-    cursor.execute.assert_called_once_with(industry.DDL_CHAIN_EXTRACT)
+    assert cursor.execute.call_args.args[0] == industry.DDL_CHAIN_EXTRACT
     business.execute.assert_not_called()
     business.conn.commit.assert_not_called()
 

@@ -1,4 +1,6 @@
 """Stock schema definitions; SQL moved without changing table names."""
+from storage.schema.connection import ddl_cursor
+
 DDL_STOCK_SCHEMA = """CREATE SCHEMA IF NOT EXISTS stock"""
 
 DDL_STOCK_BASIC = """
@@ -135,10 +137,47 @@ T_SYNC_META = "stock.sync_meta"
 T_TOP10_HOLDERS = "stock.top10_holders"
 
 
-def init_schema(pg_client) -> None:
-    """Run all table-creation DDL"""
-    for ddl in ALL_DDL:
-        pg_client.execute(ddl)
-    pg_client.conn.commit()
+_ensured = False
+
+
+def ensure_stock_schema() -> None:
+    """Create the market tables once per process, on the dedicated DDL connection.
+
+    The daily refresh used to run every statement on a pooled business connection:
+    CREATE INDEX IF NOT EXISTS still locks an existing table, and the lock lasted
+    until the manual commit."""
+    global _ensured
+    if _ensured:
+        return
+    with ddl_cursor() as cur:
+        cur.execute("SET lock_timeout='5s'")
+        cur.execute(
+            "SELECT to_regclass('stock.stock_basic'), to_regclass('stock.trade_calendar'), "
+            "to_regclass('stock.daily'), to_regclass('stock.adj_factor'), "
+            "to_regclass('stock.daily_basic'), to_regclass('stock.sync_meta'), "
+            "to_regclass('stock.top10_holders')"
+        )
+        complete = all(cur.fetchone())
+        cur.execute(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema='stock' "
+            "AND table_name='stock_basic' AND column_name IN ('industry_l1', 'industry_l2')"
+        )
+        columns = cur.fetchone()[0]
+        if not complete:
+            for ddl in ALL_DDL:
+                cur.execute(ddl)
+        if columns < 2:
+            # Databases created before the two industry columns existed
+            cur.execute(
+                "ALTER TABLE stock.stock_basic "
+                "ADD COLUMN IF NOT EXISTS industry_l1 VARCHAR(32), "
+                "ADD COLUMN IF NOT EXISTS industry_l2 VARCHAR(32)"
+            )
+    _ensured = True
+
+
+def init_schema(pg_client=None) -> None:
+    """Kept for older imports; the DDL runs through ensure_stock_schema()."""
+    ensure_stock_schema()
 
 # ============================================================

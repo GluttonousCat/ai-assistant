@@ -36,7 +36,7 @@ import pandas as pd
 from core.config import get_config
 from core.logger import get_logger
 from storage.pg import PgClient
-from storage.pg_schema import init_fin_schema
+from storage.schema.financial import ensure_fin_schema
 from tools.market.sync_financial import (
     _to_date,
     get_fin_progress,
@@ -170,9 +170,8 @@ def run_mainbz(mode: str = "backfill", limit: Optional[int] = None,
     config = get_config()
     pro = ts.pro_api(config.tushare_token)
 
-    # Ensure tables + views (idempotent)
-    with PgClient() as pg:
-        init_fin_schema(pg)
+    # Tables + views: checked once per process on the dedicated DDL connection
+    ensure_fin_schema()
 
     if mode == "incremental":
         codes = get_recent_report_codes(days)

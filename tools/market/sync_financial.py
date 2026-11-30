@@ -40,7 +40,7 @@ import psycopg2
 from core.config import get_config
 from core.logger import get_logger
 from storage.pg import PgClient, is_disconnect
-from storage.pg_schema import init_fin_schema
+from storage.schema.financial import ensure_fin_schema
 import core.net  # noqa: F401  (force direct connection, bypass flaky proxy)
 
 logger = get_logger(__name__)
@@ -350,8 +350,7 @@ def run_financial_incremental(days: int = 10) -> Dict[str, int]:
     config = get_config()
     pro = ts.pro_api(config.tushare_token)
 
-    with PgClient() as pg:
-        init_fin_schema(pg)
+    ensure_fin_schema()
 
     codes = get_whitelist_codes()
     if not codes:
@@ -445,8 +444,7 @@ def run_dividend_daily(days: int = 2) -> int:
     import tushare as ts
     config = get_config()
     pro = ts.pro_api(config.tushare_token)
-    with PgClient() as pg:
-        init_fin_schema(pg)
+    ensure_fin_schema()
     return sync_dividend_daily(pro, days)
 
 
@@ -567,8 +565,7 @@ def run_disclosure_daily(days: int = 2) -> int:
     import tushare as ts
     config = get_config()
     pro = ts.pro_api(config.tushare_token)
-    with PgClient() as pg:
-        init_fin_schema(pg)
+    ensure_fin_schema()
     return sync_disclosure_daily(pro, days)
 
 
@@ -637,8 +634,7 @@ def run_financial(start_ts_code: Optional[str] = None,
     pro = ts.pro_api(config.tushare_token)
 
     # Initialize the fin schema
-    with PgClient() as pg:
-        init_fin_schema(pg)
+    ensure_fin_schema()
 
     codes = get_whitelist_codes()
     if not codes:

@@ -33,7 +33,8 @@ import pandas as pd
 from core.config import get_config
 from core.logger import get_logger
 from storage.pg import PgClient
-from storage.pg_schema import T_SYNC_META, T_TRADE_CALENDAR, init_schema
+from storage.pg_schema import T_SYNC_META, T_TRADE_CALENDAR
+from storage.schema.stock import ensure_stock_schema
 import core.net  # noqa: F401  (force direct connection, bypass flaky proxy)
 
 logger = get_logger(__name__)
@@ -399,9 +400,8 @@ class TusharePgSyncer:
         end = _to_date(end) if end else date.today()
         end = min(end, date.today())
 
-        # 1. Initialize table structure
-        with PgClient() as pg:
-            init_schema(pg)
+        # 1. Table structure (dedicated DDL connection, checked once per process)
+        ensure_stock_schema()
 
         # 2. Whitelist (first run fetches remotely and persists to PG; later runs read PG directly)
         codes = (set(allowed_codes) if allowed_codes is not None else

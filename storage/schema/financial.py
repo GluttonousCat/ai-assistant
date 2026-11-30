@@ -1,4 +1,6 @@
 """Financial schema definitions; SQL moved without changing table names."""
+from storage.schema.connection import ddl_cursor
+
 # Financial data warehouse (schema: fin)
 # ============================================================
 # Three financial statements + financial indicators + dividends/splits + audit
@@ -747,11 +749,34 @@ T_FIN_SYNC_META = "fin.sync_meta"
 # (module-local ensure functions; the beta_alpha subsystem is self-governing)
 
 
-def init_fin_schema(pg_client) -> None:
-    """Run the financial table-creation DDL"""
-    for ddl in FIN_ALL_DDL:
-        pg_client.execute(ddl)
-    pg_client.conn.commit()
+_ensured = False
+
+
+def ensure_fin_schema() -> None:
+    """Create the financial tables and views once per process, on the dedicated DDL connection.
+
+    The scheduled syncs ran the whole set on a pooled business connection several
+    times a day; CREATE OR REPLACE VIEW and CREATE INDEX IF NOT EXISTS lock the
+    tables they touch until the commit."""
+    global _ensured
+    if _ensured:
+        return
+    with ddl_cursor() as cur:
+        cur.execute("SET lock_timeout='5s'")
+        cur.execute(
+            "SELECT to_regclass('fin.income'), to_regclass('fin.fina_indicator'), "
+            "to_regclass('fin.fina_mainbz'), to_regclass('fin.disclosure_date'), "
+            "to_regclass('fin.sync_meta')"
+        )
+        if not all(cur.fetchone()):
+            for ddl in FIN_ALL_DDL:
+                cur.execute(ddl)
+    _ensured = True
+
+
+def init_fin_schema(pg_client=None) -> None:
+    """Kept for older imports; the DDL runs through ensure_fin_schema()."""
+    ensure_fin_schema()
 
 
 # ============================================================

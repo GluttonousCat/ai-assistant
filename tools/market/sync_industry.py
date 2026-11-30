@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from core.config import get_config
 from core.logger import get_logger
 from storage.pg import PgClient
-from storage.pg_schema import DDL_INDEX_CLASSIFY, DDL_STOCK_INDUSTRY
+from storage.schema.industry import ensure_industry_schema
+from storage.schema.stock import ensure_stock_schema
 
 logger = get_logger(__name__)
 
@@ -97,12 +98,8 @@ def _concat(a, b):
 
 def backfill_stock_basic() -> int:
     """Backfill current industry into stock_basic (denormalized industry_l1/l2 columns)"""
+    ensure_stock_schema()   # adds the two columns only where they are missing, on the DDL connection
     with PgClient() as pg:
-        pg.execute("""
-            ALTER TABLE stock.stock_basic
-            ADD COLUMN IF NOT EXISTS industry_l1 VARCHAR(32),
-            ADD COLUMN IF NOT EXISTS industry_l2 VARCHAR(32)
-        """)
         pg.execute("""
             UPDATE stock.stock_basic b
             SET industry_l1 = v.industry_l1,
@@ -112,7 +109,6 @@ def backfill_stock_basic() -> int:
             WHERE b.ts_code = v.ts_code
         """)
         n = pg.cur.rowcount
-        pg.conn.commit()
     logger.info(f"stock_basic 行业回填: {n} 只更新")
     return n
 
@@ -122,9 +118,7 @@ def main():
     config = get_config()
     pro = ts.pro_api(config.tushare_token)
 
-    with PgClient() as pg:
-        pg.execute(DDL_INDEX_CLASSIFY)
-        pg.execute(DDL_STOCK_INDUSTRY)
+    ensure_industry_schema()
 
     n1 = sync_classify(pro)
     n2 = sync_members(pro)

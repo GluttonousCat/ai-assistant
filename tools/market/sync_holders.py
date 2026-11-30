@@ -23,7 +23,7 @@ from typing import Dict, List
 
 from core.logger import get_logger
 from storage.pg import PgClient, is_disconnect
-from storage.pg_schema import DDL_TOP10_HOLDERS
+from storage.schema.stock import ensure_stock_schema
 
 logger = get_logger(__name__)
 
@@ -75,27 +75,28 @@ def sync(ts_code: str, name: str = "", years: int = 5) -> Dict[str, int]:
     from core.config import get_config
     pro = ts.pro_api(get_config().tushare_token)
     stats = {"saved": 0, "failed": 0}
-    with PgClient() as pg:
-        pg.execute(DDL_TOP10_HOLDERS)          # idempotent table creation
-        pg.conn.commit()
+    ensure_stock_schema()      # includes stock.top10_holders; once per process
+    with PgClient(read_only=True) as pg:
         start = _since(pg, ts_code, years)
-        df = None
-        for attempt in range(1, RETRIES + 1):
-            try:
-                df = pro.top10_holders(ts_code=ts_code, start_date=start,
-                                       end_date=date.today().strftime("%Y%m%d"))
-                break
-            except Exception as e:  # noqa: BLE001 rate limit / credits
-                logger.warning(f"top10 {ts_code} 失败 ({attempt}/{RETRIES}): "
-                               f"{str(e)[:80]}")
-                time.sleep(min(60, 10 * attempt))
-        if df is None:
-            stats["failed"] = 1
-            logger.warning(f"top10 {ts_code} {name}: 接口重试耗尽, 跳过 "
-                           f"(增量起点不丢失, 重跑自动补)")
-            return stats
-        if df.empty:
-            return stats
+    df = None
+    for attempt in range(1, RETRIES + 1):
+        try:
+            df = pro.top10_holders(ts_code=ts_code, start_date=start,
+                                   end_date=date.today().strftime("%Y%m%d"))
+            break
+        except Exception as e:  # noqa: BLE001 rate limit / credits
+            logger.warning(f"top10 {ts_code} 失败 ({attempt}/{RETRIES}): "
+                           f"{str(e)[:80]}")
+            time.sleep(min(60, 10 * attempt))
+    if df is None:
+        stats["failed"] = 1
+        logger.warning(f"top10 {ts_code} {name}: 接口重试耗尽, 跳过 "
+                       f"(增量起点不丢失, 重跑自动补)")
+        return stats
+    if df.empty:
+        return stats
+    # The supplier call (with its backoff) is over; the rows go into one short transaction.
+    with PgClient() as pg:
         for _, r in df.iterrows():
             pg.execute(
                 """
@@ -115,7 +116,6 @@ def sync(ts_code: str, name: str = "", years: int = 5) -> Dict[str, int]:
                  r.get("hold_ratio"), r.get("hold_float_ratio"),
                  r.get("hold_change"), r.get("holder_type")))
             stats["saved"] += 1
-        pg.conn.commit()
     logger.info(f"top10 {ts_code} {name}: +{stats['saved']} 行 (since {start})")
     return stats
 

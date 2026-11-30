@@ -51,8 +51,33 @@ COMMENT ON TABLE fin.chain_extract IS '研报产业链环节抽取 (每篇报告
 """
 
 
-def ensure_chain_extract_schema():
+_ensured = set()
+
+
+def ensure_industry_schema() -> None:
+    """Create the SW classification and mapping tables once per process."""
+    if "industry" in _ensured:
+        return
     from storage.schema.connection import ddl_cursor
 
     with ddl_cursor() as cursor:
-        cursor.execute(DDL_CHAIN_EXTRACT)
+        cursor.execute("SET lock_timeout='5s'")
+        cursor.execute("SELECT to_regclass('stock.index_classify'), to_regclass('stock.stock_industry')")
+        if not all(cursor.fetchone()):
+            cursor.execute(DDL_INDEX_CLASSIFY)
+            cursor.execute(DDL_STOCK_INDUSTRY)
+    _ensured.add("industry")
+
+
+def ensure_chain_extract_schema():
+    """Create fin.chain_extract once per process; it used to be checked before every read."""
+    if "chain_extract" in _ensured:
+        return
+    from storage.schema.connection import ddl_cursor
+
+    with ddl_cursor() as cursor:
+        cursor.execute("SET lock_timeout='5s'")
+        cursor.execute("SELECT to_regclass('fin.chain_extract')")
+        if not cursor.fetchone()[0]:
+            cursor.execute(DDL_CHAIN_EXTRACT)
+    _ensured.add("chain_extract")
