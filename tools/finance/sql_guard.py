@@ -13,12 +13,17 @@ from sqlglot import exp
 # Allowed SQL command types (read-only)
 ALLOWED_COMMANDS = {"select", "with", "values", "table", "union", "except", "intersect"}
 
-# Banned functions (attack/abuse risk)
-BANNED_FUNCTIONS = {
-    "PG_SLEEP", "SLEEP", "BENCHMARK",
-    "LOAD_FILE", "OUTFILE", "DUMPFILE",
-    "XP_CMDSHELL", "MASTER..XP_CMDSHELL",
-}
+# Banned functions (attack/abuse risk), matched by name prefix so that a whole
+# family is rejected (pg_sleep_for as well as pg_sleep). A read-only transaction
+# still allows calls that stall a pooled connection, change its session settings,
+# take session locks or read files on the database server.
+BANNED_FUNCTION_PREFIXES = (
+    "PG_SLEEP", "PG_READ", "PG_LS", "PG_STAT_FILE", "PG_ADVISORY",
+    "PG_TERMINATE", "PG_CANCEL", "PG_RELOAD", "PG_ROTATE", "PG_SWITCH",
+    "PG_BACKUP", "PG_CREATE_RESTORE", "PG_IMPORT", "PG_LOGICAL_EMIT",
+    "SET_CONFIG", "DBLINK", "LO_IMPORT", "LO_EXPORT", "LO_UNLINK",
+    "SLEEP", "BENCHMARK", "LOAD_FILE", "OUTFILE", "DUMPFILE", "XP_CMDSHELL",
+)
 
 # Whitelisted schemas allowed for table access
 ALLOWED_SCHEMAS = {"stock", "fin"}
@@ -71,10 +76,11 @@ def validate_sql(sql: str, max_limit: int = 1000) -> SqlGuardResult:
 
     warnings: List[str] = []
 
-    # 2. Dangerous function check
+    # 2. Dangerous function check. A call the parser does not know keeps its own name
+    #    (with or without a schema qualifier); known functions go by their SQL name.
     for func in parsed.find_all(exp.Func):
-        name = func.name.upper()
-        if name in BANNED_FUNCTIONS:
+        name = (func.name if isinstance(func, exp.Anonymous) else func.sql_name()).upper()
+        if name.startswith(BANNED_FUNCTION_PREFIXES):
             return SqlGuardResult(False, f"检测到禁止函数: {name}")
 
 # 3. Table whitelist check (only checks tables referenced in FROM/JOIN; CTE definitions skipped)
