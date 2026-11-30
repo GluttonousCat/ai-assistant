@@ -5,8 +5,7 @@ import unicodedata
 
 from core.helpers import is_chinese_translated
 from storage.pg import PgClient
-from storage.schema.connection import ddl_cursor
-from storage.schema.reports import DDL_REPORT_DOC, DDL_REPORT_FACT, DDL_REPORT_MERGED, DDL_REPORT_PARSE
+from storage.schema.reports import ensure_report_schema
 
 
 def _original_name(name):
@@ -58,11 +57,7 @@ def _delete_row(pg, row):
 
 
 def merge():
-    with ddl_cursor() as cur:
-        cur.execute(DDL_REPORT_MERGED)
-        cur.execute(DDL_REPORT_PARSE)
-        cur.execute(DDL_REPORT_DOC)
-        cur.execute(DDL_REPORT_FACT)
+    ensure_report_schema()   # the tables it reads: checked once per process, not a DDL pass per merge
     # A topic may contain independent PDFs or Word documents and a separate
     # commentary. Only attachment identity or a paired translation proves duplication.
     attachments = (

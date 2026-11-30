@@ -1,7 +1,22 @@
 """Dedicated DDL connection; never borrow a business transaction."""
 from contextlib import contextmanager
+import re
 import psycopg2
 from storage.pg import pg_config
+
+
+def all_present(cur, schema, statements) -> bool:
+    """True when every table, view and index these statements create already exists.
+
+    CREATE ... IF NOT EXISTS still locks an existing table, so an ensure step runs
+    its statements only when the database is missing something."""
+    names = [name.rsplit(".", 1)[-1] for name in re.findall(
+        r"CREATE (?:UNIQUE |OR REPLACE )?(?:TABLE|INDEX|VIEW) (?:IF NOT EXISTS )?([\w.]+)",
+        " ".join(statements), re.I)]
+    cur.execute(
+        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = %s AND c.relname = ANY(%s)", (schema, names))
+    return cur.fetchone()[0] == len(names)
 
 @contextmanager
 def ddl_cursor():

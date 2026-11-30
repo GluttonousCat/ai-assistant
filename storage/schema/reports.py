@@ -1,6 +1,6 @@
 """Reports schema definitions; SQL moved without changing table names."""
 from core.logger import get_logger
-from storage.schema.connection import ddl_cursor
+from storage.schema.connection import all_present, ddl_cursor
 logger = get_logger(__name__)
 
 # Report data warehouse (schema: fin) — PRD 2.2
@@ -158,11 +158,28 @@ T_REPORT_FORECAST = "fin.report_forecast"
 T_REPORT_SYNC_META = "fin.report_sync_meta"
 
 
-def init_report_schema(pg_client) -> None:
-    """Deploy the report-related tables (idempotent)"""
-    for ddl in REPORT_DDL:
-        pg_client.execute(ddl)
-    pg_client.conn.commit()
+_report_schema_ensured = False
+
+
+def ensure_report_schema() -> None:
+    """Create the report tables once per process, on the dedicated DDL connection.
+
+    The ingestion sync ran the whole set on a pooled business connection every few
+    minutes; CREATE INDEX IF NOT EXISTS still locks an existing table."""
+    global _report_schema_ensured
+    if _report_schema_ensured:
+        return
+    with ddl_cursor() as cur:
+        cur.execute("SET lock_timeout='5s'")
+        if not all_present(cur, "fin", REPORT_DDL):
+            for ddl in REPORT_DDL:
+                cur.execute(ddl)
+    _report_schema_ensured = True
+
+
+def init_report_schema(pg_client=None) -> None:
+    """Kept for older imports; the DDL runs through ensure_report_schema()."""
+    ensure_report_schema()
 
 
 _report_parse_ensured = False

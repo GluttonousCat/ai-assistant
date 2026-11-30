@@ -7,7 +7,7 @@ from storage.schema import connection, industry
 
 def test_legacy_ensure_signature_does_not_commit_a_business_transaction(monkeypatch):
     cursor, business = MagicMock(), MagicMock()
-    cursor.fetchone.return_value = (None,)      # the table is missing
+    cursor.fetchone.return_value = (0,)         # none of the objects exists yet
 
     @contextmanager
     def ddl():

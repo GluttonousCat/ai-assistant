@@ -28,11 +28,11 @@ from core.config import get_config
 from storage.pg import PgClient
 from storage.pg_schema import (
     ensure_report_analysis_columns,
-    init_report_schema,
     T_REPORT_META,
     T_REPORT_FORECAST,
     T_REPORT_SYNC_META,
 )
+from storage.schema.reports import ensure_report_schema
 from storage.repositories import report_ingestion
 from storage.sqlite.files import FilesDatabase
 from storage.sqlite.topics import TopicsDatabase
@@ -85,9 +85,8 @@ class ZSXQ2PGSync:
             print("   请先运行爬虫: python -m cli.interactive 或 API /crawl/*")
             return []
 
-        # Deploy the PG tables
-        with PgClient() as pg:
-            init_report_schema(pg)
+        # Tables and incremental columns: dedicated DDL connection, checked once per process
+        ensure_report_schema()
         ensure_report_analysis_columns()
 
         self._new_ids = []

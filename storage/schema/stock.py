@@ -1,5 +1,5 @@
 """Stock schema definitions; SQL moved without changing table names."""
-from storage.schema.connection import ddl_cursor
+from storage.schema.connection import all_present, ddl_cursor
 
 DDL_STOCK_SCHEMA = """CREATE SCHEMA IF NOT EXISTS stock"""
 
@@ -152,18 +152,12 @@ def ensure_stock_schema() -> None:
     with ddl_cursor() as cur:
         cur.execute("SET lock_timeout='5s'")
         cur.execute(
-            "SELECT to_regclass('stock.stock_basic'), to_regclass('stock.trade_calendar'), "
-            "to_regclass('stock.daily'), to_regclass('stock.adj_factor'), "
-            "to_regclass('stock.daily_basic'), to_regclass('stock.sync_meta'), "
-            "to_regclass('stock.top10_holders')"
-        )
-        complete = all(cur.fetchone())
-        cur.execute(
             "SELECT count(*) FROM information_schema.columns WHERE table_schema='stock' "
             "AND table_name='stock_basic' AND column_name IN ('industry_l1', 'industry_l2')"
         )
         columns = cur.fetchone()[0]
-        if not complete:
+        present = all_present(cur, "stock", ALL_DDL)
+        if not present:
             for ddl in ALL_DDL:
                 cur.execute(ddl)
         if columns < 2:

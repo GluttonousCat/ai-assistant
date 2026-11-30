@@ -58,12 +58,11 @@ def ensure_industry_schema() -> None:
     """Create the SW classification and mapping tables once per process."""
     if "industry" in _ensured:
         return
-    from storage.schema.connection import ddl_cursor
+    from storage.schema.connection import all_present, ddl_cursor
 
     with ddl_cursor() as cursor:
         cursor.execute("SET lock_timeout='5s'")
-        cursor.execute("SELECT to_regclass('stock.index_classify'), to_regclass('stock.stock_industry')")
-        if not all(cursor.fetchone()):
+        if not all_present(cursor, "stock", [DDL_INDEX_CLASSIFY, DDL_STOCK_INDUSTRY]):
             cursor.execute(DDL_INDEX_CLASSIFY)
             cursor.execute(DDL_STOCK_INDUSTRY)
     _ensured.add("industry")
@@ -73,11 +72,10 @@ def ensure_chain_extract_schema():
     """Create fin.chain_extract once per process; it used to be checked before every read."""
     if "chain_extract" in _ensured:
         return
-    from storage.schema.connection import ddl_cursor
+    from storage.schema.connection import all_present, ddl_cursor
 
     with ddl_cursor() as cursor:
         cursor.execute("SET lock_timeout='5s'")
-        cursor.execute("SELECT to_regclass('fin.chain_extract')")
-        if not cursor.fetchone()[0]:
+        if not all_present(cursor, "fin", [DDL_CHAIN_EXTRACT]):
             cursor.execute(DDL_CHAIN_EXTRACT)
     _ensured.add("chain_extract")

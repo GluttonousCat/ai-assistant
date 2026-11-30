@@ -1,5 +1,5 @@
 """Financial schema definitions; SQL moved without changing table names."""
-from storage.schema.connection import ddl_cursor
+from storage.schema.connection import all_present, ddl_cursor
 
 # Financial data warehouse (schema: fin)
 # ============================================================
@@ -763,12 +763,7 @@ def ensure_fin_schema() -> None:
         return
     with ddl_cursor() as cur:
         cur.execute("SET lock_timeout='5s'")
-        cur.execute(
-            "SELECT to_regclass('fin.income'), to_regclass('fin.fina_indicator'), "
-            "to_regclass('fin.fina_mainbz'), to_regclass('fin.disclosure_date'), "
-            "to_regclass('fin.sync_meta')"
-        )
-        if not all(cur.fetchone()):
+        if not all_present(cur, "fin", FIN_ALL_DDL):
             for ddl in FIN_ALL_DDL:
                 cur.execute(ddl)
     _ensured = True

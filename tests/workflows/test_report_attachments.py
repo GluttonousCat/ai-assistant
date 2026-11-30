@@ -138,7 +138,7 @@ def test_attachment_queries_in_isolated_postgres(monkeypatch):
 
         monkeypatch.setattr(report_ingestion, "PgClient", use_temp)
         monkeypatch.setattr(report_duplicates, "PgClient", use_temp)
-        monkeypatch.setattr(report_duplicates, "ddl_cursor", lambda: nullcontext(MagicMock()))
+        monkeypatch.setattr("storage.schema.reports.ensure_report_schema", lambda: None)
         pg.execute("""
             INSERT INTO pg_temp.report_meta(file_id, topic_id, file_name, source, analysis_status)
             VALUES (NULL,1,'topic.txt','zsxq_topic',NULL), (31,1,'A.pdf','zsxq','done'),
