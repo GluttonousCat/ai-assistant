@@ -49,6 +49,31 @@ def test_ocr_is_resumable_and_preview_text_is_not_a_source(monkeypatch, tmp_path
     assert analyze.called == (outcome in ("saved", "resumed"))
 
 
+def test_layout_parse_failure_is_recorded_instead_of_staying_pending(monkeypatch, tmp_path):
+    path = tmp_path / "scan.pdf"
+    path.touch()
+    monkeypatch.setattr(ocr.report_analysis, "load_report", lambda _: {"report_id": 7, "file_path": str(path)})
+    monkeypatch.setattr(ocr, "load_document", lambda _: SimpleNamespace(segments=[]))
+    parse, whole = Mock(), Mock()
+    monkeypatch.setattr("skills.report.parse.parse_report", parse)
+    monkeypatch.setattr("tools.pdf.ocr_pdf", whole)
+    failed = Mock()
+    monkeypatch.setattr(ocr.report_text, "mark_ocr_pending", Mock())
+    monkeypatch.setattr(ocr.report_text, "mark_ocr_failed", failed)
+
+    parse.side_effect = ValueError("A string literal cannot contain NUL")
+    with pytest.raises(ValueError):
+        ocr.process_ocr.__wrapped__(7)
+    failed.assert_called_once_with(7)
+    assert not whole.called
+
+    failed.reset_mock()
+    parse.side_effect = OffPeakEnded()      # the window closing is a pause, not a failure
+    with pytest.raises(OffPeakEnded):
+        ocr.process_ocr.__wrapped__(7)
+    failed.assert_not_called()
+
+
 def test_ocr_tries_the_layout_parse_before_whole_page_reading(monkeypatch, tmp_path):
     path = tmp_path / "scan.pdf"
     path.touch()

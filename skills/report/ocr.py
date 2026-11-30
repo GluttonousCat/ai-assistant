@@ -35,7 +35,15 @@ def process_ocr(report_id):
             return
         report_text.mark_ocr_pending(report_id)
         # The layout parse fills the blocks of each page; whole-page OCR remains its fallback.
-        if not parse_report(report_id) and not _whole_page_ocr(report_id, path):
+        try:
+            parsed = parse_report(report_id)
+        except OffPeakEnded:
+            raise   # the window closed: the unit waits for the next one and nothing failed
+        except Exception:
+            # Left pending, the record stays hidden from the catalog and from every later upgrade.
+            report_text.mark_ocr_failed(report_id)
+            raise
+        if not parsed and not _whole_page_ocr(report_id, path):
             return  # The attachment was deduplicated while OCR was running.
 
     from skills.report.skill import ReportSkill
