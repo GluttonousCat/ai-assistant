@@ -31,6 +31,15 @@ _inflight_lock = threading.Lock()
 _parse_json = parse_json_response
 
 
+def _failed(report_id: int, reason: object, retry_errors: bool,
+            cause: Optional[BaseException] = None) -> int:
+    """Nothing is replaced when the answer cannot be trusted; the stored rows stay as they are."""
+    if retry_errors:
+        raise RuntimeError(f"链抽取失败 report_id={report_id}: {reason}") from cause
+    logger.warning(f"链抽取失败 report_id={report_id}: {reason}")
+    return 0
+
+
 def extract_chain(report_id: int, prompt: str, *, retry_errors: bool = False) -> int:
     """Extract segments from a single report and persist; returns row count
     (idempotent; call outside transactions)"""
@@ -53,16 +62,17 @@ def _extract_chain_inner(report_id: int, prompt: str, *, retry_errors: bool = Fa
 
     try:
         raw = get_extract_llm().invoke(prompt.format(report_text=text))
-        data = _parse_json(raw) or {}
+        data = _parse_json(raw)
     except OffPeakEnded:
         raise
     except Exception as e:
-        if retry_errors:
-            raise
-        logger.warning(f"链抽取 LLM 失败 report_id={report_id}: {e}")
-        return 0
+        return _failed(report_id, e, retry_errors, e)
+    if not isinstance(data, dict) or not isinstance(data.get("segments"), list):
+        # An empty or unparsable answer is a failed call, not "this report has no
+        # segment": replacing with an empty list deletes the segments already stored.
+        return _failed(report_id, f"模型未返回环节列表: {str(raw)[:80]}", retry_errors)
 
-    segments = data.get("segments") or []
+    segments = data["segments"]
     rows: List[Dict] = []
     for seg in segments:
         if not isinstance(seg, dict):
