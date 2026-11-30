@@ -5,12 +5,14 @@ import pytest
 
 from skills.report import prompts, structure
 from skills.report.skill import ReportSkill
+from tools.pdf.parse import PARSE_VERSION
 
 TABLE = {
     "id": "p001b004", "kind": "table", "box": (40, 300, 360, 340), "score": 0.9, "source": "text_layer", "missing": False,
-    "text": "Fiscal Year Ending | 12/25 | 12/26e | 12/27e\nEPS (US$)** | (0.25) | 0.08 | 0.18\nRevenue, net (US$ mn) | 960 | 954 | 1,462",
+    "text": "Fiscal Year Ending | 12/25 | 12/26e | 12/27e\nEPS (US$)** | (0.25) | 0.08 | 0.18\nPrior EPS (US$)** | - | - | -\n"
+            "Revenue, net (US$ mn) | 960 | 954 | 1,462",
     "cells": [["Fiscal Year Ending", "12/25", "12/26e", "12/27e"], ["EPS (US$)**", "(0.25)", "0.08", "0.18"],
-              ["Revenue, net (US$ mn)", "960", "954", "1,462"]],
+              ["Prior EPS (US$)**", "-", "-", "-"], ["Revenue, net (US$ mn)", "960", "954", "1,462"]],
     "header_rows": 1,
 }
 COVER = "Stock Rating: Overweight. Price target HK$88.00. We expect revenue to grow 30% in 2026E on CDMO demand."
@@ -90,7 +92,7 @@ def _arrange(monkeypatch, tmp_path, answers, *, doc=None, detector=True, stored=
     saved, facts = [], []
     monkeypatch.setattr(structure.report_analysis, "load_report", lambda _: row)
     monkeypatch.setattr(structure.report_parse, "load_parse", Mock(return_value={
-        "parser": "doclayout-yolo-universal", "version": 2, "file_size": path.stat().st_size, "created_at": datetime(2026, 11, 30, 9),
+        "parser": "doclayout-yolo-universal", "version": PARSE_VERSION, "file_size": path.stat().st_size, "created_at": datetime(2026, 11, 30, 9),
         "parse_json": PAGES} if stored else None))
     monkeypatch.setattr(structure.report_doc, "load_doc", Mock(return_value=doc))
     monkeypatch.setattr(structure.report_doc, "save_doc", lambda *args: saved.append(args) or 1)
@@ -150,6 +152,38 @@ def test_only_what_the_blocks_hold_is_stored(monkeypatch, tmp_path):
     assert (target["subject"], target["value"], target["kind"], target["anchor"]) == ("1548.HK", 88.0, "current", "p001b002")
     first = next(f for f in facts if f["fact_type"] == "financial")
     assert first["dims"]["metric_raw"] == "EPS (US$)**" and first["dims"]["unit"] == "US$ mn" and first["kind"] == "actual"
+
+
+def test_a_row_keeps_the_mark_the_notes_give_it_and_a_dash_is_not_a_number(monkeypatch, tmp_path):
+    financials = {"currency": "USD", "unit": None, "items": [
+        {"metric_raw": "Prior EPS (US$)**", "metric": "eps", "kind": "previous", "basis": None,      # a row of dashes
+         "series": [{"period": "12/25", "value": "-"}, {"period": "12/26e", "value": "-"}]},
+        {"metric_raw": "EPS (US$)**", "metric": "eps", "kind": "consensus", "basis": "Refinitiv 一致预期",
+         "series": [{"period": "12/26e", "value": "0.08"}]},
+    ]}
+    _model, saved, facts = _arrange(monkeypatch, tmp_path, {
+        prompts.REPORT_PLAN_PROMPT: json.dumps(PLAN), prompts.REPORT_FINANCIAL_TABLE_PROMPT: json.dumps(financials),
+        prompts.REPORT_THESIS_PROMPT: json.dumps(THESIS), prompts.REPORT_CATALYSTS_PROMPT: json.dumps(EVENTS)})
+    structure.structure_report.__wrapped__(7)
+    doc, stats = saved[0][4], saved[0][5]
+    assert [(item["metric_raw"], item["basis"], item["series"][0]["kind"]) for item in doc["financials"][0]["items"]] == [
+        ("EPS (US$)**", "Refinitiv 一致预期", "consensus")]
+    assert (stats["numbers_kept"], stats.get("numbers_dropped", 0)) == (1, 0)    # the dashes were passed over, not rejected
+    assert (facts[1]["kind"], facts[1]["fact_type"]) == ("consensus", "financial")
+
+
+def test_a_title_picked_for_its_subject_is_read_with_the_blocks_under_it():
+    blocks, order = structure._index(PAGES + [{"page": 2, "width": 595.0, "height": 842.0, "blocks": [
+        {"id": "p002b001", "kind": "title", "box": (40, 60, 300, 90), "score": 0.9, "text": "Risks to Downside",
+         "source": "text_layer", "missing": False},
+        {"id": "p002b002", "kind": "text", "box": (40, 100, 560, 140), "score": 0.9, "text": "Slower order conversion.",
+         "source": "text_layer", "missing": False},
+        {"id": "p002b003", "kind": "title", "box": (40, 160, 300, 190), "score": 0.9, "text": "Valuation",
+         "source": "text_layer", "missing": False},
+        {"id": "p002b004", "kind": "text", "box": (40, 200, 560, 240), "score": 0.9, "text": "We value the stock on 20x.",
+         "source": "text_layer", "missing": False},
+    ]}])
+    assert structure._expand(["p002b001", "p001b003"], blocks, order) == ["p002b001", "p002b002", "p001b003"]
 
 
 def test_a_rating_or_price_without_a_quote_in_its_block_is_left_out(monkeypatch, tmp_path):

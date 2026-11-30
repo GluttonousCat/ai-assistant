@@ -29,6 +29,8 @@ ROLES = ("primary", "peer", "segment")
 METRICS = ("revenue", "operating_profit", "net_profit", "eps", "bps", "roe", "ebitda", "gross_margin", "net_margin", "other")
 TABLE_TYPES = ("forecast", "history", "estimates", "revisions", "valuation", "rating_list", "disclosure", "other")
 FINANCIAL_TABLES = ("forecast", "history")
+# What a row of numbers is: the firm's forecast, its earlier one, market consensus, or what happened.
+ROW_KINDS = ("estimate", "previous", "consensus", "actual")
 HEAD_ROWS, TABLE_ROWS, TABLE_CHARS = 3, 40, 12000
 _FISCAL = re.compile(r"FY\s?(\d{2,4})", re.I)
 _MONTH_YEAR = re.compile(r"\d{1,2}/(\d{2,4})")
@@ -80,13 +82,14 @@ def structure_report(report_id) -> bool:
         read = _revision_table(table, blocks[entry["block"]], stats) if compared_table \
             else _financial_table(table, blocks[entry["block"]], stats, entry["type"], published)
         (revisions if compared_table else financial).append({**read, "role": entry["role"]})
-    for thesis in [plan["thesis"] + plan["cover"]]:
-        thesis = _thesis(_ask(llm, REPORT_THESIS_PROMPT + "\n\n" + _blocks_input(thesis, blocks, 9000), stats), blocks, stats) \
-            if thesis else {"summary": None, "key_points": []}
-    picked = plan["catalysts"] + plan["risks"]
-    labels = {block_id: "catalyst" for block_id in plan["catalysts"]} | {block_id: "risk" for block_id in plan["risks"]}
-    events = _events(_ask(llm, REPORT_CATALYSTS_PROMPT + "\n\n" + _blocks_input(picked, blocks, 14000, labels), stats),
-                     blocks, stats) if picked else {"catalysts": [], "risks": []}
+    reading = _expand(plan["thesis"] + plan["cover"], blocks, order)
+    thesis = _thesis(_ask(llm, REPORT_THESIS_PROMPT + "\n\n" + _blocks_input(reading, blocks, 9000), stats), blocks, stats) \
+        if reading else {"summary": None, "key_points": []}
+    catalysts, risks = _expand(plan["catalysts"], blocks, order), _expand(plan["risks"], blocks, order)
+    labels = {block_id: "catalyst" for block_id in catalysts} | {block_id: "risk" for block_id in risks}
+    events = _events(_ask(llm, REPORT_CATALYSTS_PROMPT + "\n\n"
+                          + _blocks_input(catalysts + risks, blocks, 14000, labels), stats), blocks, stats) \
+        if catalysts or risks else {"catalysts": [], "risks": []}
     doc = {
         "report": {"title": title, "type": plan["type"], "language": plan["language"], "subjects": plan["subjects"],
                    "rating": plan["rating"], "target_price": plan["target_price"],
@@ -131,12 +134,32 @@ def _plan_input(title, blocks) -> str:
 
 
 def _table_input(block, blocks, order) -> str:
-    """A table as the model sees it: the caption above it and the notes under it, then its rows."""
+    """A table as the model sees it: the caption above it and the notes under it, then its rows.
+    The notes matter: they say what a footnote mark on a row means, as in '**' for the firm's
+    own estimates and '§' for consensus numbers."""
     ids, at = order[block["page"]], order[block["page"]].index(block["id"])
     caption = [blocks[i]["text"] for i in ids[max(0, at - 2):at] if blocks[i]["kind"] in ("table_caption", "title")]
-    notes = [blocks[i]["text"] for i in ids[at + 1:at + 3] if blocks[i]["kind"] == "table_footnote"]
+    notes = [blocks[i]["text"] for i in ids[at + 1:at + 5] if blocks[i]["kind"] == "table_footnote"]
     rows = "\n".join(json.dumps(row[:TABLE_ROWS], ensure_ascii=False) for row in block["cells"][:TABLE_ROWS])
     return f"表题: {' / '.join(caption) or '无'}\n表注: {' / '.join(notes) or '无'}\n表格行:\n{rows}"[:TABLE_CHARS]
+
+
+def _expand(ids, blocks, order) -> list:
+    """The picked blocks and, under a picked title, the blocks of its section up to the next title:
+    a heading chosen for its subject is only a name until what follows it is read."""
+    expanded = []
+    for block_id in dict.fromkeys(ids):
+        block = blocks.get(block_id)
+        if block is None:
+            continue
+        expanded.append(block_id)
+        if block["kind"] == "title":
+            following, at = order[block["page"]], order[block["page"]].index(block_id)
+            for later in following[at + 1:]:
+                if blocks[later]["kind"] == "title":
+                    break
+                expanded.append(later)
+    return expanded
 
 
 def _blocks_input(ids, blocks, limit, labels=None) -> str:
@@ -226,8 +249,10 @@ def _anchored(finding, blocks, must_hold) -> dict | None:
 def _financial_table(data, block, stats, table_type, published="") -> dict:
     """Forecast rows whose every number sits where the table has that metric meet that period.
 
-    A period the table marks neither as actual nor as estimate is read from the calendar: a
-    year before the report came out is over and done, from that year on it is still a forecast.
+    A row can be marked as consensus numbers or as the firm's earlier forecast, which the
+    notes under the table usually explain; such a row keeps that mark for every period. A
+    period marked neither actual nor estimate is read from the calendar: a year before the
+    report came out is over and done, from that year on it is still a forecast.
     """
     fallback = "estimate" if table_type == "forecast" else "actual"
 
@@ -239,23 +264,28 @@ def _financial_table(data, block, stats, table_type, published="") -> dict:
 
     items = []
     for item in data.get("items") or []:
-        series = _series(item, block, stats, unmarked)
+        row = item.get("kind") if item.get("kind") in ROW_KINDS else None
+        series = _series(item, block, stats, row, unmarked)
         if series:
             items.append({"metric": item.get("metric") if item.get("metric") in METRICS else "other",
-                          "metric_raw": _text(item.get("metric_raw")), "basis": _basis(item.get("basis")), "series": series})
+                          "metric_raw": _text(item.get("metric_raw")), "basis": _text(item.get("basis")), "series": series})
     return {"table": block["id"], "page": block["page"], "currency": _code(data.get("currency")), "unit": _text(data.get("unit")),
             "items": items}
 
 
-def _series(item, block, stats, unmarked) -> list:
+def _series(item, block, stats, row, unmarked) -> list:
+    """The numbers of one row; a dash is a cell with nothing to read, so it is passed over."""
     cells, series = block["cells"], []
     for point in item.get("series") or []:
         if not isinstance(point, dict) or not _placed(cells, block["header_rows"], item.get("metric_raw"), point.get("period"), point.get("value")):
             stats["numbers_dropped"] = stats.get("numbers_dropped", 0) + 1
             continue
-        key, kind = _period(point.get("period"))
         raw = _space(point["value"])
-        series.append({"period": _text(point.get("period")), "period_key": key, "kind": kind or unmarked(key),
+        if _value(raw) is None:
+            continue
+        key, kind = _period(point.get("period"))
+        series.append({"period": _text(point.get("period")), "period_key": key,
+                       "kind": row if row in ("consensus", "previous") else kind or unmarked(key),
                        "value": _value(raw), "value_raw": raw, "unit": _unit(raw),
                        "anchors": [{"block": block["id"], "page": block["page"], "quote": raw}]})
     stats["numbers_kept"] = stats.get("numbers_kept", 0) + len(series)
@@ -283,7 +313,7 @@ def _revision_table(data, block, stats) -> dict:
         stats["numbers_kept"] = stats.get("numbers_kept", 0) + len(series)
         if series:
             items.append({"metric": item.get("metric") if item.get("metric") in METRICS else "other",
-                          "metric_raw": _text(item.get("metric_raw")), "basis": _basis(item.get("basis")), "series": series})
+                          "metric_raw": _text(item.get("metric_raw")), "basis": _text(item.get("basis")), "series": series})
     return {"table": block["id"], "page": block["page"], "compares": before_kind,
             "currency": _code(data.get("currency")), "unit": _text(data.get("unit")), "items": items}
 
@@ -435,11 +465,6 @@ def _code(value):
 def _ticker(value):
     value = _text(value)
     return value.upper().replace(" ", "") if value and re.fullmatch(r"[A-Za-z0-9.\- ]{2,16}", value) else None
-
-
-def _basis(value):
-    value = _text(value)
-    return value if value in ("GAAP", "non-GAAP") else None
 
 
 def _unit(raw) -> str | None:
