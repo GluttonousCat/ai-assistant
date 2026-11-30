@@ -81,7 +81,7 @@ class Model:
         raise AssertionError("unexpected prompt")
 
 
-def _arrange(monkeypatch, tmp_path, answers, *, doc=None, detector=True, stored=True):
+def _arrange(monkeypatch, tmp_path, answers, *, doc=None, detector=True, stored=True, pages=PAGES):
     from datetime import datetime
 
     path = tmp_path / "note.pdf"
@@ -93,7 +93,7 @@ def _arrange(monkeypatch, tmp_path, answers, *, doc=None, detector=True, stored=
     monkeypatch.setattr(structure.report_analysis, "load_report", lambda _: row)
     monkeypatch.setattr(structure.report_parse, "load_parse", Mock(return_value={
         "parser": "doclayout-yolo-universal", "version": PARSE_VERSION, "file_size": path.stat().st_size, "created_at": datetime(2026, 11, 30, 9),
-        "parse_json": PAGES} if stored else None))
+        "parse_json": pages} if stored else None))
     monkeypatch.setattr(structure.report_doc, "load_doc", Mock(return_value=doc))
     monkeypatch.setattr(structure.report_doc, "save_doc", lambda *args: saved.append(args) or 1)
     monkeypatch.setattr(structure.report_doc, "replace_facts", lambda report_id, rows: facts.extend(rows))
@@ -118,13 +118,60 @@ def test_cell_text_becomes_a_number():
 
 
 def test_a_number_counts_only_where_its_metric_meets_its_period():
-    cells = [["Year to", "Net Profit", "Diluted EPS"], ["2024A", "183", "0.868"], ["2025E", "-252", "-0.930"]]
-    assert structure._placed(cells, 1, "Net Profit", "2024A", "183")             # laid out sideways
-    assert not structure._placed(cells, 1, "Net Profit", "2024A", "0.868")       # that is the EPS column
-    assert not structure._placed(cells, 1, "Net Profit", "2026E", "183")         # no such period
-    flat = [["Fiscal Year Ending", "12/25", "12/26e"], ["EPS (US$)**", "(0.25)", "0.08"]]
-    assert structure._placed(flat, 1, "EPS (US$)**", "12/25", "(0.25)")
-    assert not structure._placed(flat, 1, "EPS", "12/25", "(0.25)") and not structure._placed(flat, 1, "EPS (US$)**", "12/26e", "0.25")
+    sideways = {"cells": [["Year to", "Net Profit", "Diluted EPS"], ["2024A", "183", "0.868"], ["2025E", "-252", "-0.930"]]}
+    assert structure._placed(sideways, "Net Profit", "2024A", "183")             # laid out sideways
+    assert not structure._placed(sideways, "Net Profit", "2024A", "0.868")       # that is the EPS column
+    assert not structure._placed(sideways, "Net Profit", "2026E", "183")         # no such period
+    flat = {"cells": [["Fiscal Year Ending", "12/25", "12/26e"], ["EPS (US$)**", "(0.25)", "0.08"]]}
+    assert structure._placed(flat, "EPS (US$)**", "12/25", "(0.25)")
+    assert not structure._placed(flat, "EPS", "12/25", "(0.25)") and not structure._placed(flat, "EPS (US$)**", "12/26e", "0.25")
+    # A label printed once in the middle of the columns it spans, over a row that names each column.
+    spanning = {"cells": [["YE 31 Dec", "", "", "FY2026", "", "", "", "FY2027", "", "", ""],
+                         ["Figures in Rmb mn", "Old", "New", "change", "", "", "Old", "New", "change", "", ""],
+                         ["Net revenues", "10,628", "10,578", "0%", "10,818", "-2%", "14,583", "14,648", "0%", "15,043", "-3%"]]}
+    assert structure._under(structure._head(spanning), "FY2026") == {0, 1, 2, 3, 4, 5}
+    assert structure._under(structure._head(spanning), "FY2027") == {6, 7, 8, 9, 10}
+    assert structure._revised(spanning["cells"], structure._head(spanning), "Net revenues", "FY2026", "10,628", "old")
+    assert structure._revised(spanning["cells"], structure._head(spanning), "Net revenues", "FY2027", "14,648", "new")
+    assert not structure._revised(spanning["cells"], structure._head(spanning), "Net revenues", "FY2026", "10,628", "new")
+    assert not structure._revised(spanning["cells"], structure._head(spanning), "Net revenues", "FY2026", "0%", "old")   # a change column
+    flat_old_new = {"cells": [["", "FY2026E", "", "FY2027E", ""], ["EPS", "Old", "New", "Old", "New"],
+                              ["Adj. EPS", "0.26", "0.39", "0.71", "1.09"]]}
+    assert structure._revised(flat_old_new["cells"], structure._head(flat_old_new), "Adj. EPS", "FY2026E", "0.26", "old")
+    assert structure._revised(flat_old_new["cells"], structure._head(flat_old_new), "Adj. EPS", "FY2027E", "1.09", "new")
+    assert not structure._revised(flat_old_new["cells"], structure._head(flat_old_new), "Adj. EPS", "FY2027E", "1.09", "old")
+
+
+def test_a_comparison_table_keeps_only_pairs_the_table_prints(monkeypatch, tmp_path):
+    compared = {"cells": [["", "FY2026E", "", "FY2027E", ""], ["", "Old", "New", "Old", "New"],
+                          ["Adj. EPS", "0.26", "0.39", "0.71", "1.09"], ["Adj. net income", "141", "207", "378", "578"]]}
+    page = {"page": 3, "width": 595.0, "height": 842.0, "blocks": [
+        {**TABLE, "id": "p003b004", "cells": compared["cells"], "text": "old | new", "header_rows": 2}]}
+    pages = PAGES + [page]
+    answer = {"currency": "CNY", "unit": "Rmb mn", "compares": "previous", "items": [
+        {"metric_raw": "Adj. EPS", "metric": "eps", "basis": "调整后", "series": [
+            {"period": "FY2026E", "before": "0.26", "after": "0.39", "change": "+52%"},
+            {"period": "FY2027E", "before": "0.71", "after": "1.09", "change": None}]},
+        {"metric_raw": "Adj. net income", "metric": "net_profit", "basis": None, "series": [
+            {"period": "FY2026E", "before": "141", "after": "578", "change": None},      # 578 is the FY2027E number
+            {"period": "FY2026E", "before": "141", "after": "207", "change": None}]},
+    ]}
+    plan = {**PLAN, "tables": [{"block": "p003b004", "type": "revisions", "role": "primary"}]}
+    _model, saved, facts = _arrange(monkeypatch, tmp_path, {
+        prompts.REPORT_PLAN_PROMPT: json.dumps(plan), prompts.REPORT_REVISION_TABLE_PROMPT: json.dumps(answer),
+        prompts.REPORT_THESIS_PROMPT: json.dumps(THESIS), prompts.REPORT_CATALYSTS_PROMPT: json.dumps(EVENTS)},
+        pages=pages)
+    assert structure.structure_report.__wrapped__(7) is True
+    doc, stats = saved[0][4], saved[0][5]
+    revision = doc["revisions"][0]
+    assert (revision["compares"], [item["metric_raw"] for item in revision["items"]]) == ("previous", ["Adj. EPS", "Adj. net income"])
+    eps = revision["items"][0]["series"]
+    assert [(p["period_key"], p["before"]["value"], p["after"]["value"], p["change"]) for p in eps] == [
+        ("FY2026E", 0.26, 0.39, None), ("FY2027E", 0.71, 1.09, None)]            # +52% is printed nowhere in the table
+    assert [(p["before"]["kind"], p["after"]["kind"]) for p in eps] == [("previous", "estimate")] * 2
+    assert "financials" in doc and doc["financials"] == [] and (stats["numbers_kept"], stats["numbers_dropped"]) == (3, 1)
+    assert sorted((f["kind"], f["value"]) for f in facts if f["fact_type"] == "revision") == sorted(
+        [("previous", 0.26), ("estimate", 0.39), ("previous", 0.71), ("estimate", 1.09), ("previous", 141.0), ("estimate", 207.0)])
 
 
 def test_only_what_the_blocks_hold_is_stored(monkeypatch, tmp_path):

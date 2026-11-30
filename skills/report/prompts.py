@@ -214,8 +214,9 @@ REPORT_PLAN_PROMPT = (
     ' "tables": [{"block": "表格的块编号", "type": "forecast|history|estimates|revisions|valuation|rating_list|disclosure|other 之一", '
     '"role": "primary|peer|segment"}]\n'
     "}\n"
-    "表格类型: forecast=盈利预测或财务摘要(指标按未来期间排列); history=历史财务; estimates=实际与预期或一致预期的对比; "
-    "revisions=新旧预测对比; valuation=估值倍数或敏感性; rating_list=评级名单或公司列表; disclosure=披露或分析师认证。\n"
+    "表格类型: forecast=盈利预测或财务摘要(指标按期间排列数值; 带有上期预测或一致预期的行也算这一类); history=历史财务; "
+    "estimates=实际结果与预期或一致预期的对比; revisions=整张表用来对比新旧预测(表头或行名以 Old/New、调整前/调整后区分); "
+    "valuation=估值倍数或敏感性; rating_list=评级名单或公司列表; disclosure=披露或分析师认证。\n"
     "要求:\n"
     "- 块编号只能取自输入里给出的编号；rating 和 target_price 没有依据时整个对象填 null。\n"
     "- thesis_blocks 选写明投资逻辑和核心判断的块。catalyst_blocks 和 risk_blocks 选展开了具体催化剂或具体风险的块；"

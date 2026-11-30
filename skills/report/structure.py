@@ -29,10 +29,12 @@ ROLES = ("primary", "peer", "segment")
 METRICS = ("revenue", "operating_profit", "net_profit", "eps", "bps", "roe", "ebitda", "gross_margin", "net_margin", "other")
 TABLE_TYPES = ("forecast", "history", "estimates", "revisions", "valuation", "rating_list", "disclosure", "other")
 FINANCIAL_TABLES = ("forecast", "history")
+# The tables read for numbers, in the order they are read, and how many are read at most.
+READ_ORDER, TABLE_READS = ("forecast", "history", "estimates", "revisions"), 4
 # What a row of numbers is: the firm's forecast, its earlier one, market consensus, or what happened.
 ROW_KINDS = ("estimate", "previous", "consensus", "actual")
-HEAD_ROWS, TABLE_ROWS, TABLE_CHARS = 3, 40, 12000
-_FISCAL = re.compile(r"FY\s?(\d{2,4})", re.I)
+TABLE_ROWS, TABLE_CHARS = 40, 12000
+_FISCAL = re.compile(r"\bF[Y]?(\d{2,4})", re.I)
 _MONTH_YEAR = re.compile(r"\d{1,2}/(\d{2,4})")
 _QUARTER = re.compile(r"([1-4])\s?Q\s?(\d{2,4})", re.I)
 _HALF = re.compile(r"([12])\s?H\s?(\d{2,4})", re.I)
@@ -72,16 +74,18 @@ def structure_report(report_id) -> bool:
     title = row.get("title") or row.get("file_name") or f"#{report_id}"
 
     plan = _plan(_ask(llm, REPORT_PLAN_PROMPT + "\n\n" + _plan_input(title, blocks), stats), blocks, stats)
-    compared = ("revisions", "estimates")
-    tables = [entry for entry in plan.pop("tables") if entry["type"] in FINANCIAL_TABLES + compared][:4]
+    # The firm's own forecasts are read first, so the cap on tables never crowds them out.
+    tables = sorted((entry for entry in plan.pop("tables") if entry["type"] in READ_ORDER),
+                    key=lambda entry: READ_ORDER.index(entry["type"]))[:TABLE_READS]
     financial, revisions = [], []
     for entry in tables:
-        compared_table = entry["type"] in compared
+        compared_table = entry["type"] in ("estimates", "revisions")
         table = _ask(llm, (REPORT_REVISION_TABLE_PROMPT if compared_table else REPORT_FINANCIAL_TABLE_PROMPT)
                      + "\n\n" + _table_input(blocks[entry["block"]], blocks, order), stats)
         read = _revision_table(table, blocks[entry["block"]], stats) if compared_table \
             else _financial_table(table, blocks[entry["block"]], stats, entry["type"], published)
-        (revisions if compared_table else financial).append({**read, "role": entry["role"]})
+        if read["items"]:                     # a table nothing could be placed in is not stored
+            (revisions if compared_table else financial).append({**read, "role": entry["role"]})
     reading = _expand(plan["thesis"] + plan["cover"], blocks, order)
     thesis = _thesis(_ask(llm, REPORT_THESIS_PROMPT + "\n\n" + _blocks_input(reading, blocks, 9000), stats), blocks, stats) \
         if reading else {"summary": None, "key_points": []}
@@ -126,11 +130,14 @@ def _plan_input(title, blocks) -> str:
             cover.append(line)
             size += len(line)
     titles = [_shown(block, 80) for block in order if block["kind"] == "title" and not block["missing"]][:120]
-    tables = [f"[{block['id']}] 第{block['page']}页 {len(block['cells'])}行 | {' | '.join(block['cells'][0])[:160]}"
-              f" | {' | '.join(block['cells'][1])[:120]}"
-              for block in order if block["kind"] == "table" and len(block.get("cells") or []) >= 3][:60]
+    # A short table is shown whole: the rating and the price target of a summary box sit in
+    # its third row, which a preview of two rows never reaches.
+    tables = [f"[{block['id']}] 第{block['page']}页 {len(block['cells'])}行 | "
+              + " / ".join(" | ".join(cell[:24] for cell in row) for row in shown)[:420]
+              for block, shown in ((block, block["cells"] if len(block["cells"]) <= 8 else block["cells"][:6])
+                                   for block in order if block["kind"] == "table" and len(block.get("cells") or []) >= 2)][:60]
     return (f"研报标题: {title}\n\n首页文字:\n" + "\n".join(cover) + "\n\n各页的标题块:\n" + "\n".join(titles)
-            + "\n\n表格 (编号 页码 行数 | 第一行 | 第二行):\n" + "\n".join(tables))
+            + "\n\n表格 (编号 页码 行数 | 各行, 行与行之间用 / 分开):\n" + "\n".join(tables))
 
 
 def _table_input(block, blocks, order) -> str:
@@ -214,6 +221,7 @@ def _plan(data, blocks, stats) -> dict:
 
 def _rating(finding, blocks, stats):
     if not isinstance(finding, dict) or not _text(finding.get("current")):
+        stats["rating_unread"] = stats.get("rating_unread", 0) + 1
         return None
     anchor = _anchored(finding, blocks, _text(finding["current"]))
     if anchor is None:
@@ -225,6 +233,7 @@ def _rating(finding, blocks, stats):
 
 def _target_price(finding, blocks, stats):
     if not isinstance(finding, dict) or _value(finding.get("current")) is None:
+        stats["price_unread"] = stats.get("price_unread", 0) + 1
         return None
     anchor = _anchored(finding, blocks, _digits(finding["current"]))
     if anchor is None:
@@ -237,11 +246,13 @@ def _target_price(finding, blocks, stats):
 
 
 def _anchored(finding, blocks, must_hold) -> dict | None:
-    """The anchor of a finding once its quote is found in its block and the quote holds what the finding claims."""
+    """The anchor of a finding once its quote is found in its block and the quote holds what the
+    finding claims. The model sees a table as rows of cells and does not know how they are
+    joined, so the search passes over whitespace and cell separators."""
     block, quote = blocks.get(finding.get("block")), _space(finding.get("quote") or "")
-    if not block or len(_squash(quote)) < 6 or _squash(quote) not in _squash(block["text"]):
+    if not block or len(_flat(quote)) < 6 or _flat(quote) not in _flat(block["text"]):
         return None
-    if must_hold and _squash(must_hold).casefold() not in _squash(quote).casefold():
+    if must_hold and _flat(must_hold).casefold() not in _flat(quote).casefold():
         return None
     return {"block": block["id"], "page": block["page"], "quote": quote}
 
@@ -262,22 +273,31 @@ def _financial_table(data, block, stats, table_type, published="") -> dict:
             return fallback
         return "actual" if int(year.group()) < int(published) else "estimate"
 
-    items = []
+    items = {}
     for item in data.get("items") or []:
+        if not isinstance(item, dict):
+            continue
         row = item.get("kind") if item.get("kind") in ROW_KINDS else None
         series = _series(item, block, stats, row, unmarked)
-        if series:
-            items.append({"metric": item.get("metric") if item.get("metric") in METRICS else "other",
-                          "metric_raw": _text(item.get("metric_raw")), "basis": _text(item.get("basis")), "series": series})
+        if not series:
+            continue
+        # One entry per table row: the model may list the years already reported apart from
+        # the forecast ones, and a row is known by its label and the mark it carries.
+        key = (item.get("metric_raw"), series[0]["kind"] if series[0]["kind"] in ("consensus", "previous") else "")
+        if key in items:
+            items[key]["series"].extend(series)
+            continue
+        items[key] = {"metric": item.get("metric") if item.get("metric") in METRICS else "other",
+                      "metric_raw": _text(item.get("metric_raw")), "basis": _text(item.get("basis")), "series": series}
     return {"table": block["id"], "page": block["page"], "currency": _code(data.get("currency")), "unit": _text(data.get("unit")),
-            "items": items}
+            "items": list(items.values())}
 
 
 def _series(item, block, stats, row, unmarked) -> list:
     """The numbers of one row; a dash is a cell with nothing to read, so it is passed over."""
     cells, series = block["cells"], []
     for point in item.get("series") or []:
-        if not isinstance(point, dict) or not _placed(cells, block["header_rows"], item.get("metric_raw"), point.get("period"), point.get("value")):
+        if not isinstance(point, dict) or not _placed(block, item.get("metric_raw"), point.get("period"), point.get("value")):
             stats["numbers_dropped"] = stats.get("numbers_dropped", 0) + 1
             continue
         raw = _space(point["value"])
@@ -293,45 +313,114 @@ def _series(item, block, stats, row, unmarked) -> list:
 
 
 def _revision_table(data, block, stats) -> dict:
-    """Old and new values of a forecast, each found where the table has that metric meet that period."""
+    """Old and new values of a forecast, each found in the row of its metric, under its period,
+    in a column the header marks as the earlier or as the current number."""
     before_kind = "previous" if data.get("compares") == "previous" else "consensus"
-    items = []
+    cells, head, items = block["cells"], _head(block), {}
     for item in data.get("items") or []:
+        if not isinstance(item, dict):
+            continue
         series = []
         for point in item.get("series") or []:
-            same = (block["cells"], block["header_rows"], item.get("metric_raw"), point.get("period")) if isinstance(point, dict) else ()
-            if not same or not (_placed(*same, point.get("after")) and _placed(*same, point.get("before"))):
+            before, after = (_space(point.get("before")), _space(point.get("after"))) if isinstance(point, dict) else ("", "")
+            label, period = item.get("metric_raw"), point.get("period")
+            if not (_revised(cells, head, label, period, before, "old") and _revised(cells, head, label, period, after, "new")):
                 stats["numbers_dropped"] = stats.get("numbers_dropped", 0) + 1
                 continue
-            key, _ = _period(point.get("period"))
-            before, after = _space(point["before"]), _space(point["after"])
-            series.append({"period": _text(point.get("period")), "period_key": key,
+            key, _ = _period(period)
+            change = _space(point.get("change"))
+            if change and not _in_row(cells, label, change):
+                change = ""
+            series.append({"period": _text(period), "period_key": key,
                            "before": {"value": _value(before), "value_raw": before, "kind": before_kind},
                            "after": {"value": _value(after), "value_raw": after, "kind": "estimate"},
-                           "change": _text(point.get("change")) or None,
+                           "change": change or None,
                            "anchors": [{"block": block["id"], "page": block["page"], "quote": f"{before} | {after}"}]})
         stats["numbers_kept"] = stats.get("numbers_kept", 0) + len(series)
         if series:
-            items.append({"metric": item.get("metric") if item.get("metric") in METRICS else "other",
-                          "metric_raw": _text(item.get("metric_raw")), "basis": _text(item.get("basis")), "series": series})
+            items.setdefault(item.get("metric_raw"), {
+                "metric": item.get("metric") if item.get("metric") in METRICS else "other",
+                "metric_raw": _text(item.get("metric_raw")), "basis": _text(item.get("basis")), "series": []})["series"].extend(series)
     return {"table": block["id"], "page": block["page"], "compares": before_kind,
-            "currency": _code(data.get("currency")), "unit": _text(data.get("unit")), "items": items}
+            "currency": _code(data.get("currency")), "unit": _text(data.get("unit")), "items": list(items.values())}
 
 
-def _placed(cells, header, metric, period, value) -> bool:
+def _revised(cells, head, metric, period, value, side) -> bool:
+    """Whether ``value`` is printed in the row labelled ``metric``, under ``period``, in a column
+    the header marks as the earlier number (``old``) or the current one (``new``)."""
+    metric, period, value = _squash(metric), _squash(period), _squash(value)
+    if not metric or not period or not value:
+        return False
+    columns = [column for column in _under(head, period) if _side(head, column) == side]
+    return any(column < len(row) and _squash(row[column]) == value
+               for row in cells if metric in [_squash(cell) for cell in row] for column in columns)
+
+
+def _in_row(cells, metric, value) -> bool:
+    return any(_squash(value) in [_squash(cell) for cell in row]
+               for row in cells if _squash(metric) in [_squash(cell) for cell in row])
+
+
+def _placed(block, metric, period, value) -> bool:
     """Whether the table prints ``value`` where the row (or column) labelled ``metric`` meets the one labelled ``period``."""
+    cells, head = block["cells"], _head(block)
     metric, period, value = _squash(metric), _squash(period), _squash(value)
     if not metric or not period or not value or not cells:
         return False
-    head = cells[:min(HEAD_ROWS, max(1, header))]
     across = any(metric in [_squash(cell) for cell in row] for row in head)     # laid out sideways: metrics head the columns
     body = cells[len(head):] if across else cells
     if across:
         columns = [c for row in head for c, cell in enumerate(row) if _squash(cell) == metric]
-        return any(_squash(row[0]) == period for row in body if any(c < len(row) and _squash(row[c]) == value for c in columns))
-    rows = [row for row in body if metric in [_squash(cell) for cell in row]]
-    columns = [c for row in head for c, cell in enumerate(row) if _squash(cell) == period]
-    return any(c < len(row) and _squash(row[c]) == value for row in rows for c in columns)
+        return any(_squash(row[0]) == period and any(c < len(row) and _squash(row[c]) == value for c in columns)
+                   for row in body if row)
+    columns = _under(head, period)
+    return any(c < len(row) and _squash(row[c]) == value
+               for row in body if metric in [_squash(cell) for cell in row] for c in columns)
+
+
+def _head(block) -> list:
+    """The label rows above the table's first row of quantities, at most five."""
+    head = []
+    for row in block["cells"][:5]:
+        if sum(_quantity(cell) for cell in row) >= 2:
+            break
+        head.append(row)
+    return head or block["cells"][:1]
+
+
+def _under(head, period) -> set:
+    """The columns under a period label. A flat header prints the label right above its column;
+    a label spanning several columns is printed once, in the middle of them, so every column
+    takes the nearest label of that header row."""
+    period, columns = _squash(period), set()
+    for row in head:
+        labels = [column for column, cell in enumerate(row) if _period(cell)[0] is not None]
+        for column in range(max(len(line) for line in head)):
+            if labels and _squash(row[min(labels, key=lambda c: (abs(c - column), c))]) == period:
+                columns.add(column)
+    return columns
+
+
+# How a comparison table names its two columns of numbers.
+_OLD = ("old", "prev", "previous", "prior", "before", "调整前", "旧")
+_NEW = ("new", "cur", "current", "updated", "revised", "after", "调整后", "新")
+
+
+def _side(head, column) -> str | None:
+    """'old' or 'new' for a column of a comparison table: the nearest marker a header row
+    prints at or left of it."""
+    for row in head:
+        if not any(_marker(cell) for cell in row):
+            continue
+        for cell in reversed(row[:column + 1]):
+            if _marker(cell):
+                return _marker(cell)
+    return None
+
+
+def _marker(cell) -> str | None:
+    text = _squash(cell).casefold()
+    return "old" if text in _OLD else "new" if text in _NEW else None
 
 
 def _thesis(data, blocks, stats) -> dict:
@@ -389,15 +478,18 @@ def _period(label) -> tuple:
 
 
 def _value(text):
-    """The number a cell prints, negative in parentheses; None for a dash or a word."""
+    """The number a cell prints, negative in parentheses; None unless the cell is a number,
+    so a period such as FY2026E or 2024A is never taken for one."""
     text = _space(text)
-    if not re.search(r"\d", text):
-        return None
-    found = re.search(r"[+-]?\d+(?:\.\d+)?", text.replace(",", ""))
+    found = re.fullmatch(r"(?:US|HK|Rmb|CNY)?\s*[$€£¥]?\s*([+-]?\d[\d,]*(?:\.\d+)?)\s*[%xX]?", text.strip("()"))
     if not found:
         return None
-    value = float(found.group())
+    value = float(found.group(1).replace(",", ""))
     return -value if text.startswith("(") and text.endswith(")") else value
+
+
+def _quantity(cell) -> bool:
+    return _value(cell) is not None and _period(cell)[0] is None
 
 
 def _facts(report_id, doc) -> list:
@@ -451,6 +543,11 @@ def _space(value) -> str:
 
 def _squash(value) -> str:
     return "".join(str(value or "").split())
+
+
+def _flat(value) -> str:
+    """Text as the anchor check compares it: whitespace and the separators between cells dropped."""
+    return _squash(value).replace("|", "").replace(":", "")
 
 
 def _digits(value) -> str:
