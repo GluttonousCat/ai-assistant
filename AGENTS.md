@@ -89,7 +89,7 @@ DB 实时角色校验）、`storage/pg.py`（PgClient 是上下文管理器，�
 全天下载器每轮只取一个: 有文件时隔随机 3-5 分钟一篇(zsxq.download_interval_min/max_sec, 到期的失败重试优先, 成功后休眠 60-120s);
   本地没有时读最新一页文件清单, 仍没有则 1 小时后再看(zsxq.idle_poll_sec)
   ※ 中文翻译版(文件名"中文版-"等, is_chinese_translated)下载/入库层直接过滤, 保留英文原版
-  ※ 接口一旦拒绝账号(401/403), tools/zsxq/pause.py 记下暂停, 采集/下载/手动操作全部不再发请求;
+  ※ 接口一旦拒绝账号(401/403/405), tools/zsxq/pause.py 记下暂停, 采集/下载/手动操作全部不再发请求;
     cookie 更新、暂停到期或 python -m workflows.reports.fetch --resume 后恢复
   → 逐个附件同步入库、去重，按新 report_id 持久登记待解析任务；启动补抓检查最近一轮完成回执
 北京时间 22:00 至次日 08:00 → 后台提取标题/机构/行业，核对正文观点与预测出处
