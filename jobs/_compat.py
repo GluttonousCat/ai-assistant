@@ -48,7 +48,6 @@ _MOVED = {
     "jobs.sync_intraday": "workflows.market.sync_intraday",
     "jobs.sync_remaining_market": "workflows.market.sync_remaining",
     "jobs.sync_zxsq_to_pg": "workflows.reports.sync",
-    "jobs.wecom_bot": "workflows.runtime.wecom_bot",
     "jobs.zsxq_scheduler": "workflows.reports.scheduler",
 }
 

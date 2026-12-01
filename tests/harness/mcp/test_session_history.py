@@ -28,7 +28,7 @@ def three_conversations(tmp_path, monkeypatch):
     base = 1_800_000_000
     write_turn(tmp_path, "user-1-a_20261130_090000_000000.jsonl", "茅台怎么样", "长期看好", base)
     write_turn(tmp_path, "user-2-b_20261130_090100_000000.jsonl", "别人的问题", "别人的回答", base + 10)
-    write_turn(tmp_path, "wecom-chat_20261130_090200_000000.jsonl", "群里的问题", "群里的回答", base + 20)
+    write_turn(tmp_path, "group-chat_20261130_090200_000000.jsonl", "群里的问题", "群里的回答", base + 20)
 
 
 def test_the_turn_start_text_is_the_question(tmp_path, monkeypatch):
@@ -54,6 +54,6 @@ def test_web_accounts_and_chats_only_see_their_own_turns(tmp_path, monkeypatch):
         theirs = get_session_history()
     assert [t["question"] for t in theirs["turns"]] == ["别人的问题"]
 
-    with as_caller(Caller(scope="wecom-chat_")):
+    with as_caller(Caller(scope="group-chat_")):
         chat = get_session_history()
     assert [t["question"] for t in chat["turns"]] == ["群里的问题"]

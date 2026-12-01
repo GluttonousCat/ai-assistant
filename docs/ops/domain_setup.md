@@ -119,7 +119,7 @@ Restart-Service cloudflared        # 重启隧道（改 Public Hostname 后一�
 访问 `http://127.0.0.1:9000/` 可查看最新状态，`/state` 返回 JSON，`/ws` 推送心跳和状态变化。
 
 ```powershell
-.venv/Scripts/python.exe -m workflows.runtime.health_sentinel --no-auto-restart --no-wecom-guard
+.venv/Scripts/python.exe -m workflows.runtime.health_sentinel --no-auto-restart
 ```
 
 以上启动命令只监控投研平台。允许哨兵自动拉起平台时，可移除 `--no-auto-restart`，并由哨兵所在部署目录的 `run_server.py` 启动服务。

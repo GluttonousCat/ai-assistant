@@ -21,7 +21,7 @@ Design:
 
 Start (detached):
     .venv/Scripts/python.exe -m workflows.runtime.health_sentinel
-CLI: --port 9000 --interval 10 --fail-threshold 3 --no-auto-restart --no-wecom-guard
+CLI: --port 9000 --interval 10 --fail-threshold 3 --no-auto-restart
 """
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ ws.onmessage=e=>{const m=JSON.parse(e.data);
 </script></body></html>"""
 
 
-def build_app(interval: float, fail_threshold: int, auto_restart: bool, *, wecom_guard_enabled: bool = True) -> FastAPI:
+def build_app(interval: float, fail_threshold: int, auto_restart: bool) -> FastAPI:
     app = FastAPI(title="health-sentinel", docs_url=None, redoc_url=None)
     api_port = get_config().get("app.port", 9001)
     api_url = f"http://127.0.0.1:{api_port}/health"
@@ -81,47 +81,6 @@ def build_app(interval: float, fail_threshold: int, auto_restart: bool, *, wecom
         with socket.socket() as s:
             s.settimeout(1)
             return s.connect_ex(("127.0.0.1", api_port)) == 0
-
-    # ---- WeCom bot supervision: liveness via lock-file PID, auto-restart on death
-    #      (three silent deaths observed in practice) ----
-    def wecom_alive() -> bool:
-        import ctypes
-        import ctypes.wintypes as wt
-        try:
-            pid = int((ROOT / "output" / "wecom_bot.lock").read_text().strip())
-        except (OSError, ValueError):
-            return False
-        SYNCHRONIZE = 0x00100000
-        h = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, pid)
-        if not h:
-            return False
-        ctypes.windll.kernel32.CloseHandle(h)
-        return True
-
-    WECOM_CMD = [str(ROOT / ".venv" / "Scripts" / "python.exe"),
-                 "-m", "workflows.runtime.wecom_bot"]
-    state["wecom_down"] = 0
-
-    async def wecom_guard() -> None:
-        if wecom_alive():
-            state["wecom_down"] = 0
-            return
-        state["wecom_down"] += 1
-        if state["wecom_down"] < 3:      # Act only after 3 consecutive beats (avoid killing during startup gap)
-            return
-        if state["wecom_down"] > 3:      # Already restarted once; wait for it to write the lock (60s startup window)
-            if state["wecom_down"] > 9:  # Still dead after 9 beats (~90s) → restart again
-                state["wecom_down"] = 3
-            return
-        logger.error("[告警] wecom_bot 进程死亡, 自动拉起")
-        await broadcast({"type": "alert", "event": "wecom_down", "ts": time.time()})
-        (ROOT / "output" / "wecom_bot.lock").unlink(missing_ok=True)
-        subprocess.Popen(  # noqa: S603 fixed command line
-            WECOM_CMD, cwd=str(ROOT),
-            stdout=open(ROOT / "logs" / "wecom_bot.log", "ab"),
-            stderr=subprocess.STDOUT,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        state["wecom_down"] = 4
 
     async def tick() -> None:
         t0 = time.time()
@@ -170,7 +129,7 @@ def build_app(interval: float, fail_threshold: int, auto_restart: bool, *, wecom
 
     @app.get("/state")
     async def state_ep():
-        return {**state, "wecom_ok": wecom_alive()}
+        return state
 
     @app.websocket("/ws")
     async def ws_ep(ws: WebSocket):
@@ -193,8 +152,6 @@ def build_app(interval: float, fail_threshold: int, auto_restart: bool, *, wecom
             while True:
                 try:
                     await tick()
-                    if wecom_guard_enabled:
-                        await wecom_guard()
                 except Exception as e:  # noqa: BLE001 the sentinel itself must never exit
                     logger.error(f"tick 异常: {e}")
                 await asyncio.sleep(interval)
@@ -210,9 +167,7 @@ if __name__ == "__main__":
     ap.add_argument("--interval", type=float, default=10)
     ap.add_argument("--fail-threshold", type=int, default=3)
     ap.add_argument("--no-auto-restart", action="store_true")
-    ap.add_argument("--no-wecom-guard", action="store_true")
     a = ap.parse_args()
     uvicorn.run(build_app(a.interval, a.fail_threshold,
-                          not a.no_auto_restart,
-                          wecom_guard_enabled=not a.no_wecom_guard),
+                          not a.no_auto_restart),
                 host="127.0.0.1", port=a.port, log_level="warning")

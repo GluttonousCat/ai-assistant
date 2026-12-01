@@ -122,14 +122,6 @@ class Config:
     def tushare_token(self) -> str:
         return self.env("TUSHARE_TOKEN", "")
 
-    @property
-    def wecom_bot_id(self) -> str:
-        return self.env("WECOM_BOT_ID", "")
-
-    @property
-    def wecom_bot_secret(self) -> str:
-        return self.env("WECOM_BOT_SECRET", "")
-
     # PG/Milvus connection config has been inlined into the storage package
     # (pg.py: pg_config / milvus.py: milvus_config, reads process env directly)
 

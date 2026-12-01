@@ -36,7 +36,7 @@ skills/      领域技能 (每技能一目录, 专业知识放 prompt):
              content(内容资产管线: 画像/公众号文章/PPT/年报解读) /
              research(研究生产线: 证据→十章草稿→成稿, 任务分派见 docs/research/tasks/)
 workflows/   常驻服务、数据流程、离线研究与自检，按职责分包
-             runtime/：lifecycle 组合依赖、operations 注入后台接口、scheduled_task 统一启停，另有独立哨兵和企微桥接
+             runtime/：lifecycle 组合依赖、operations 注入后台接口、scheduled_task 统一启停，另有独立哨兵
              market/：daily_scheduler 交易日17点增量与失败重试；intraday_scheduler 四轮收盘120秒后采集；
                      refresh/collect_intraday/scan_intraday/scan_trend 负责回补、逐股审计与原子发布；
                      release_screen 以 v1.6 双形态（趋势回调结构风险至多 5%，底部反转至多 8%）、沪深非 ST 个股与行业等权广度、板别指数逐股评分（严格大于 77.5，无观察名额上限）。盘后从行业领先与深跌缺口守稳候选中，优先给收盘距离防守位不超过 4% 的订单预留次日资金和席位，两组内沿用原排序。单股计划金额最高为净值的 20%，单票风险预算为净值的 0.35%，按市况缩放。预算不足时加仓与新仓同比例分配，确认上涨的止盈比例为 20/30/50。沿用 60F 行业转强确认与双指数广度防守。盘中发布已收盘的 60F 观察，并附触发小时对应的两根原生 30F 量价复核；half_probes 独立发布原生 30F 上试、突破确认与风险限额内的首笔试仓评估；收盘邮件读取同一正式快照；
@@ -198,7 +198,6 @@ vision=qwen3.8-omni-flash。**思考开关由 `llm.enable_thinking` 全局控制
 | 模型体系 | [docs/agents/llm_models.md](docs/agents/llm_models.md) | 用途路由/两个模型的坑 |
 | 扫描件 Agent | [docs/agents/scanned_report_agent.md](docs/agents/scanned_report_agent.md) | PDF→PNG→视觉OCR 解耦设计 |
 | MCP 工具层 | [harness/mcp/README.md](harness/mcp/README.md) | 33 工具(30 只读)/ToolSpec 规范/中文description约定/stdio 服务(默认只读) |
-| 企微机器人桥接 | [docs/agents/wecom_bot.md](docs/agents/wecom_bot.md) | wss外拨收消息/流式回复/会话映射; python -m workflows.runtime.wecom_bot |
 | Agent 对话循环 | [docs/agents/agent_loop.md](docs/agents/agent_loop.md) | LLM 自主决策+工具循环/多轮追问/累计口径知识/沙盒；新入口 `/api/v1/agent/stream`；沙盒参数与五域定义在 config.yaml `agent:` 段，全量轨迹落 logs/trajectories/ |
 | dsh 客户端接入 | [docs/agents/dsh_client.md](docs/agents/dsh_client.md) | 外部 harness(dsh/Claude Desktop)连 MCP server；stdio 握手冒烟 workflows.diagnostics.smoke_mcp_stdio |
 | 研究生产线 | [docs/research/tasks/T00_总纲_契约与分工.md](docs/research/tasks/T00_总纲_契约与分工.md) | 三Agent流水线(证据→草稿→成稿)/并行任务分派/契约 skills/research/contracts.py；方法论源 docs/research/company_industry_guide.md |
