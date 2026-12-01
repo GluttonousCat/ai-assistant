@@ -21,7 +21,7 @@ from core.paths import PathManager
 
 logger = get_logger(__name__)
 
-REFUSED = (401, 403)          # the cookie is not accepted, or the account is suspended
+REFUSED = (401, 403, 405)     # the cookie is not accepted, or the account or endpoint is refused
 HOST = "zsxq.com"
 
 

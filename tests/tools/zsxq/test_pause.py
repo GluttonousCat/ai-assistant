@@ -55,9 +55,11 @@ def test_only_a_refused_account_pauses(monkeypatch, cookie):
     _network(monkeypatch, 500)
     pause.ZSXQSession().get("https://api.zsxq.com/v2/groups/1/topics")
     assert pause.state() is None
-    _network(monkeypatch, 403)
-    pause.ZSXQSession().get("https://api.zsxq.com/v2/groups/1/topics")
-    assert pause.state()["reason"] == "HTTP 403 GET /v2/groups/1/topics"
+    for status in (401, 403, 405):
+        _network(monkeypatch, status)
+        pause.ZSXQSession().get("https://api.zsxq.com/v2/groups/1/topics")
+        assert pause.state()["reason"] == f"HTTP {status} GET /v2/groups/1/topics"
+        pause.resume()
 
 
 def test_the_pause_ends_with_a_new_cookie_its_time_or_a_hand(monkeypatch, cookie):
