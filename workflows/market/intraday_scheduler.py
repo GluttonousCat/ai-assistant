@@ -6,6 +6,7 @@ from core.config import get_config
 from core.local_state import file_lock, read_json, write_json
 from core.logger import get_logger
 from workflows.market.collect_intraday import SLOTS, collect
+from workflows.market.intraday_receipts import prune_expired_receipts
 from workflows.market.scan_intraday import run as scan
 from workflows.runtime.scheduled_task import ScheduledTask
 from storage.repositories.intraday_watch import root, reconcile_publication
@@ -43,6 +44,7 @@ def next_slot(now):
 class IntradayScheduler(ScheduledTask):
     def __init__(self):
         super().__init__("intraday-60f-scheduler")
+        self._receipt_cleanup_day = None
 
     @property
     def enabled(self):
@@ -105,6 +107,22 @@ class IntradayScheduler(ScheduledTask):
                 logger.warning("后台60F更新失败: %s %s", run_id, type(error).__name__)
             return receipt
 
+    def _cleanup_receipts(self, now, deadline):
+        def stopping():
+            return self._stop.is_set() or market_now() >= deadline
+
+        try:
+            removed = prune_expired_receipts(
+                root(), now, retry_seconds=RETRY_SECONDS, stopping=stopping,
+            )
+            if removed:
+                logger.info("已清理过期盘中逐股采集回执 %s 个", removed)
+            if not stopping():
+                self._receipt_cleanup_day = now.date()
+        except Exception as error:  # Maintenance must not kill the capture loop.
+            self._receipt_cleanup_day = now.date()
+            logger.warning("历史盘中回执清理失败: %s", type(error).__name__)
+
     async def _loop(self):
         logger.info("后台60F调度启动: 交易日10:32/11:32/14:02/15:02 Asia/Shanghai")
         while not self._stop.is_set():
@@ -117,6 +135,11 @@ class IntradayScheduler(ScheduledTask):
                 if upcoming != self.next_run:
                     logger.info("下次盘中60F更新: %s", upcoming.isoformat())
                 self.next_run = upcoming
+                # Run after servicing the current slot and outside its scheduler lock.
+                now = market_now()
+                if (not self._stop.is_set() and self._receipt_cleanup_day != now.date()
+                        and upcoming - now > timedelta(minutes=2)):
+                    await asyncio.to_thread(self._cleanup_receipts, now, upcoming - timedelta(seconds=30))
             except Exception as error:
                 logger.warning("后台60F调度检查失败: %s", type(error).__name__)
             await self._wait(30)
